@@ -86,15 +86,15 @@ async function main() {
     await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'pg-vratka-' + t, prodej_id: prodej.id, polozky: [{ produkt_id: 1, velikost: '24', pocet: 1 }], castka: 1000, zpusob_vraceni: 'hotovost' } });
     const dar = (await zavolat(poukazy, 'post', '/', { body: { klic: 'pg-dar-' + t, hodnota: 500, druh: 'dar', zakoupeno_kde: 'prodejna' } })).body;
     await zavolat(prodejna, 'post', '/', { body: { klic: 'pg-dar-prodej-' + t, platba: 'poukaz', poukaz_kod: dar.kod, polozky: [pol(500)], potvrdit_duplicitu: true } });
-    // volná hotovost „za zboží“ přiřazená poukazu z e-shopu → původní tržba + opravná dvojice (−500 | +500 z toho 500 k čerpání)
+    // volná hotovost „za zboží“ přiřazená poukazu z e-shopu → jen původní tržba (přiřazení nic neopravuje)
     const volna = (await zavolat(evRouter, 'post', '/volna', { body: { klic: 'pg-volna-' + t, zpusob: 'hotovost', castka: 500, ucel: 'zbozi' } })).body;
     const ep = (await zavolat(poukazy, 'post', '/', { body: { klic: 'pg-eshop-' + t, hodnota: 500, zakoupeno_kde: 'eshop' } })).body;
     const prirazeni = await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(ep.id) }, body: { klic: 'pg-prirazeni-' + t, platba_id: volna.id } });
     const vsechny = await q('SELECT id, zdroj_typ, zdroj_id, stav, typ, porad_cis, dat_trzby, celk_trzba, urceno_cerp_zuct, cerp_zuct FROM eet_udalosti ORDER BY id');
     const popsat = u => `${u.stav} ${u.celk_trzba}/${u.urceno_cerp_zuct || '-'}/${u.cerp_zuct || '-'}`;
-    const ocekavano = ['ceka 1000.00/-/-', 'ceka 1000.00/1000.00/-', 'ceka 1500.00/-/1000.00', 'ceka -1000.00/-/-', 'rozhodnuti 500.00/-/500.00',
-      'ceka 500.00/-/-', 'ceka -500.00/-/-', 'ceka 500.00/500.00/-'];
-    krok('události vznikly v transakcích operací (prodej, poukaz, doplatek, vratka, darovaný kredit, volná platba + oprava)',
+    // prodej, prodej poukazu (běžná tržba), jen doplatek k poukazu, vratka, (darovaný poukaz nic), volná platba
+    const ocekavano = ['ceka 1000.00/-/-', 'ceka 1000.00/-/-', 'ceka 500.00/-/-', 'ceka -1000.00/-/-', 'ceka 500.00/-/-'];
+    krok('události vznikly v transakcích operací (prodej, poukaz, doplatek, vratka, volná platba; uplatnění poukazu se neeviduje)',
       prirazeni.statusCode === 200 && JSON.stringify(vsechny.map(popsat)) === JSON.stringify(ocekavano), { info: vsechny.map(popsat).join('; ') });
 
     // 2) ztracená odpověď u první události: FS zprávu dostane, odpověď zahodíme → opakování

@@ -59,10 +59,11 @@ Klíčová pravidla, ze kterých implementace vychází:
   „NEOSTRE - playground prostredi EET“ (I.CA Public CA/RSA 06/2022), POK končí `-ff`,
   minimální datum tržby 1. 7. 2026, servisní okno čtvrtek 20:00–6:00.
 
-Dárkové poukazy obchodu jsou hodnotové (na libovolné zboží) → podle kap. 13 jde o prostředek
-pro platbu v omezené síti („voucher na nákup blíže nespecifikovaného zboží“): prodej/nabití =
-`urceno_cerp_zuct`, uplatnění = `cerp_zuct`. *Toto zařazení je výklad, který má před produkcí
-potvrdit účetní.*
+Dárkové poukazy (rozhodnutí majitelky 25. 11. 2026, `docs/eet-rozhodnuti.md`): eviduje se
+**příjem peněz za poukaz** (prodej, nabití karty) jako běžná tržba `celk_trzba`; **uplatnění
+poukazu se neeviduje** (zaplacený, darovaný ani nedoložený kredit), u nákupu s poukazem se eviduje
+jen doplatek. `urceno_cerp_zuct` a `cerp_zuct` se proto neuvádějí. Kap. 13 přitom u voucheru na
+nespecifikované zboží popisuje evidenci nabití i čerpání – rozhodnutí se od tohoto výkladu liší.
 
 ## 2. Tři vrstvy (nezaměňovat)
 
@@ -72,8 +73,8 @@ potvrdit účetní.*
 | událost EET | `eet_udalosti` (+ `eet_udalosti_radky`) | **jedna evidovaná tržba** s neměnnými podklady: EIČ, evidenční jednotka, pokladna, pořadové číslo, datum tržby, částky |
 | pokus o odeslání | `eet_pokusy` | jedno odeslání: nové UUID, `prvni_zaslani`, `dat_odesl`, výsledek, POK / chyba, transakce FS |
 
-Jedna operace = jedna zpráva (ne zpráva za řádek plateb): např. poukaz + doplatek kartou =
-`celk_trzba` 1000, `cerp_zuct` 700. Událost vzniká **ve stejné transakci** jako operace
+Jedna operace = jedna zpráva (ne zpráva za řádek plateb): např. doplatek hotově + kartou =
+jedna `celk_trzba`. Událost vzniká **ve stejné transakci** jako operace
 (`eetUdalosti.zaznamenat`); vazba v `eet_udalosti_radky` (každý řádek nejvýš jednou) brání
 zdvojení i při opakovaném požadavku. Pořadové číslo `RRRR-NNNNNN` z `eet_porad_seq` (logická
 nespojitá řada – nevznikne u operací bez tržby). Trigger zakazuje změnu podkladů i smazání,
@@ -84,18 +85,17 @@ potvrzenou/neevidovanou událost uzavírá a hlídá povolené přechody stavů.
 | Operace | celk_trzba | urceno_cerp_zuct | cerp_zuct |
 |---|---|---|---|
 | prodej hotově / kartou / QR | +cena | – | – |
-| prodej poukazu, nabití karty (kontaktně) | +hodnota | +hodnota | – |
-| úhrada poukazu z e-shopu u pultu | +hodnota | +hodnota | – |
-| celý nákup zaplaceným poukazem | +čerpání | – | +čerpání |
-| poukaz + doplatek | +čerpání +doplatek | – | +čerpání |
+| prodej poukazu, nabití karty (kontaktně) | +hodnota | – | – |
+| úhrada poukazu z e-shopu u pultu | +hodnota | – | – |
+| celý nákup poukazem (i darovaným / nedoloženým) | neeviduje se | | |
+| poukaz + doplatek | +doplatek | – | – |
 | platba osobního odběru u pultu | +platba | – | – |
 | vratka penězi u pultu (k evidované tržbě) | −vráceno | – | – |
-| vrácení zboží zpět na poukaz | −připsáno | – | −připsáno |
-| vrácení peněz za poukaz (storno nabití) | −vráceno | −vráceno (do výše určené části) | – |
+| vrácení zboží zpět na poukaz | neeviduje se | | |
+| vrácení peněz za poukaz u pultu | −vráceno | – | – |
 | výměna s doplatkem / s vráceným rozdílem | +doplatek / −rozdíl | – | – |
-| storno omylem zapsaného příjmu / vrácení | −/+ původní (jen byl-li evidován) | dtto | – |
+| storno omylem zapsaného příjmu / vrácení | −/+ původní (jen byl-li evidován) | – | – |
 | převod, dobírka, e-shop | neeviduje se | | |
-| **darovaný / nedoložený kredit** | zvláštní událost `rozhodnuti` – neodešle se | | |
 
 Ověřeno na konkrétních příkladech v `test/eet-postgres.test.js` (A1–A16) a skutečně odesláno na
 Playground (viz 8).
@@ -133,21 +133,19 @@ a POK `-ff` (trigger).
 ## 6. Volná platba u pultu (rozhodnutí)
 
 Kontaktní platba bez dokladu je tržba v okamžiku přijetí. **Účel se zadává při přijetí**
-(`ucel`: `zbozi` = zboží/objednávka, `poukaz` = nabití poukazu → `urceno_cerp_zuct`), událost
-vzniká hned a datum tržby = okamžik zápisu (zpětné datum se zapnutým EET nejde).
-Pozdější přiřazení: když odpovídá účelu, nic nového nevzniká. Když účel změní (např. „zboží“
-přiřazené poukazu), původní zpráva se nepřepisuje a druhá tržba nevzniká – ve stejné transakci
-vzniknou dvě opravné události: záporná s dosavadním rozdělením a kladná se správným (celková
-tržba se nemění, popis položek kap. 14, příklad 3 – „storno + nabití“). Totéž při stornu
-přiřazení. Cíl rozdělení = přiřazeno poukazům + nepřiřazený zbytek podle účelu z přijetí
-(`eetUdalosti.srovnatVolnou`). *Datum opravných událostí = okamžik opravy – potvrdit s účetní.*
+(`ucel`: `zbozi` = zboží/objednávka, `poukaz` = nabití poukazu), událost vzniká hned (celá
+částka jako `celk_trzba`) a datum tržby = okamžik zápisu (zpětné datum se zapnutým EET nejde).
+Pozdější přiřazení k objednávce nebo poukazu ani jeho storno tržbu nemění – prodej poukazu je
+stejná tržba jako prodej zboží, opravné události proto nevznikají (do 25. 11. 2026 je tvořila
+funkce `srovnatVolnou`, odstraněna).
 
-## 7. Nevyřešené případy (produkční připravenost NEUZAVŘENA)
+## 7. Pojistky
 
-- **Darovaný a nedoložený kredit** (`kredit_casti.eet_pravidlo = nevyreseno`): zvláštní událost
-  `rozhodnuti`, neodešle se. Majitelka rozhodne v adminu („evidovat“ / „neevidovat“) s povinným
-  odůvodněním; rozhodnutí je konečné a viditelné. Pravidlo není v podkladech doložené.
-- **Řádky bez události:** `nepokryteRadky` hlídá kontaktní platby a čerpání od zapnutí EET
+- **Darovaný a nedoložený kredit:** uplatnění se neeviduje (stejně jako zaplacený). Metadata
+  `kredit_casti.eet_pravidlo` z kroku 2 zůstávají, EET je nečte. Stav události `rozhodnuti`
+  (rozhodnutí správce „evidovat“ / „neevidovat“ s odůvodněním) databáze i admin dál umějí,
+  současná pravidla ho ale nevytvářejí.
+- **Řádky bez události:** `nepokryteRadky` hlídá kontaktní platby od zapnutí EET
   (`eet_provoz`), které žádná událost nepokrývá – admin je ukáže k rozhodnutí, nic se
   nedoplňuje potichu.
 - Historie před zapnutím EET se nedoplňuje.

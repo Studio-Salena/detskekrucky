@@ -58,9 +58,8 @@ router.get('/', async (req, res) => {
 // nebo k poukazu z e-shopu.
 // EET: kontaktní platba (hotovost, karta, QR u pultu) je tržba v okamžiku přijetí. Účel se
 // proto zadává HNED: ucel = 'zbozi' (zboží / objednávka) nebo 'poukaz' (nabití dárkového
-// poukazu → urceno_cerp_zuct). Událost vznikne ve stejné transakci, datum tržby = okamžik
-// zápisu (zpětné datum u pultu nejde – zpráva se odesílá nejpozději při přijetí). Když
-// pozdější přiřazení účel změní, vzniknou opravné události (lib/eetUdalosti.srovnatVolnou).
+// poukazu). Událost vznikne ve stejné transakci, datum tržby = okamžik zápisu (zpětné datum
+// u pultu nejde – zpráva se odesílá nejpozději při přijetí). Pozdější přiřazení tržbu nemění.
 router.post('/volna', (req, res) => { const od = new Date(); return vTransakci(res, async client => {
   const b = req.body || {};
   if (!b.klic) throw new ev.ChybaEvidence(400, 'Chybí identifikátor operace.');
@@ -107,8 +106,6 @@ router.post('/prirazeni/:id/storno', (req, res) => vTransakci(res, async client 
     const st = (await client.query('INSERT INTO platby_prirazeni_storna (klic, prirazeni_id, duvod) VALUES ($1,$2,$3) ON CONFLICT (prirazeni_id) DO NOTHING RETURNING *',
       ['prirazeni-storno:' + b.klic, id, b.duvod ? String(b.duvod).slice(0, 300) : null])).rows[0];
     if (!st) throw new ev.ChybaEvidence(409, 'Přiřazení už je zrušené.');
-    // EET: tržba se nemění; byla-li platba přijata „na poukaz“, opraví se rozdělení podle zbylého účelu
-    await eetUdalosti.srovnatVolnou(client, pr.platba_id, 'prirazeni-storno:' + b.klic);
     const stav = o ? await ev.srovnatStavObjednavky(client, o.id) : null;
     return { storno: st, objednavka_id: pr.objednavka_id, stav_objednavky: stav, prijato: o ? await ev.prijatoNaObjednavku(client, o.id) : 0 };
   });

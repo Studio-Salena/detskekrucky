@@ -75,16 +75,20 @@ const ok = t => console.log('✔ ' + t);
   assert.equal(vypadek.stav, 'ceka');
   ok('výpadek EET: prodej uložen jednou, pokladna nevybízí k novému zadání, událost čeká ve frontě');
 
-  // 3) celý nákup darovaným poukazem: neeviduje se potichu, čeká na rozhodnutí
+  // 3) celý nákup darovaným poukazem: uplatnění poukazu se neeviduje (rozhodnutí majitelky 25. 11. 2026)
   const dar = await (await api('/api/poukazy', { klic: 'e2e-dar-1', hodnota: 1000, druh: 'dar', zakoupeno_kde: 'prodejna' })).json();
   assert.ok(dar.kod, JSON.stringify(dar));
+  const predDarem = await pocetProdeju();
   p = await prodej(2, '24.5', { platba: 'poukaz', poukaz: dar.kod });
-  t = await eetZprava();
-  assert.match(t, /je uloženo/); assert.match(t, /čeká na rozhodnutí/);
-  const rozh = (await q("SELECT * FROM eet_udalosti WHERE zdroj_typ = 'prodej' AND zdroj_id = $1", [p.id]))[0];
-  assert.equal(rozh.stav, 'rozhodnuti');
-  assert.equal((await q('SELECT COUNT(*)::int n FROM eet_pokusy WHERE udalost_id = $1', [rozh.id]))[0].n, 0, 'nerozhodnutá událost se neodeslala');
-  ok('darovaný kredit: prodej uložen, v EET „vyžaduje rozhodnutí“ a nic se neodeslalo');
+  assert.equal(await pocetProdeju(), predDarem + 1, 'prodej uložen');
+  assert.deepEqual(await q("SELECT id FROM eet_udalosti WHERE zdroj_typ = 'prodej' AND zdroj_id = $1", [p.id]), []);
+  ok('nákup celý poukazem: prodej uložen, v EET nic (uplatnění poukazu se neeviduje)');
+  // stav „vyžaduje rozhodnutí“ pravidla už nevytvářejí, admin ho ale dál umí – jedna událost ručně
+  const rozh = (await q(`INSERT INTO eet_udalosti (klic, zdroj_typ, zdroj_id, stav, prostredi, typ, eic, id_provoz, id_pokl, porad_cis, dat_trzby,
+      celk_trzba, lhuta_do, podklady, rozhodnuti_duvod, dalsi_pokus_at)
+    SELECT 'e2e-rozhodnuti', 'prodej', $2, 'rozhodnuti', prostredi, 'trzba', eic, id_provoz, id_pokl,
+      split_part(porad_cis, '-', 1) || '-' || lpad(nextval('eet_porad_seq')::text, 6, '0'), dat_trzby, 1000, lhuta_do, '{}', 'Ruční test stavu k rozhodnutí.', now()
+    FROM eet_udalosti WHERE id = $1 RETURNING *`, [vypadek.id, p.id]))[0];
 
   // 4) Účetnictví → EET: počty, prostředí, rozhodnutí a ruční odeslání čekající události
   await page.evaluate(() => { showPage('ucetnictvi', document.querySelector('[onclick*="ucetnictvi"]'), 'eet'); return nacistEet(); });
@@ -112,7 +116,7 @@ const ok = t => console.log('✔ ' + t);
   await page.waitForFunction(() => document.querySelector('#eetMsg').innerText.includes('Rozhodnutí uloženo'));
   assert.deepEqual(await q('SELECT stav, rozhodnuti_volba, rozhodnuti_poznamka FROM eet_udalosti WHERE id = $1', [rozh.id]),
     [{ stav: 'neevidovano', rozhodnuti_volba: 'neevidovat', rozhodnuti_poznamka: 'Rozhodla účetní: dar se neeviduje (test).' }]);
-  ok('rozhodnutí o darovaném kreditu s odůvodněním (zůstane viditelně neevidované)');
+  ok('rozhodnutí o události s odůvodněním (zůstane viditelně neevidovaná)');
 
   // 5) volná platba u pultu: účel povinný, bez zpětného data, eviduje se hned
   await page.evaluate(() => { prepnoutPohled('ucetnictvi', 'platby'); return nacistPlatbyADobirky(); });
@@ -128,9 +132,9 @@ const ok = t => console.log('✔ ' + t);
   const volna = (await q("SELECT * FROM platby WHERE zdroj_typ = 'volna' ORDER BY id DESC LIMIT 1"))[0];
   assert.equal(Number(volna.urceno_k_cerpani), 700);
   const uv = (await q('SELECT stav, celk_trzba, urceno_cerp_zuct FROM eet_udalosti WHERE volna_platba_id = $1', [volna.id]));
-  assert.deepEqual(uv.map(x => [x.stav, Number(x.celk_trzba), Number(x.urceno_cerp_zuct)]), [['potvrzeno', 700, 700]]);
+  assert.deepEqual(uv.map(x => [x.stav, Number(x.celk_trzba), x.urceno_cerp_zuct]), [['potvrzeno', 700, null]]);
   assert.match(await page.locator('#platbyMsg').innerText(), /EET potvrzeno/);
-  ok('volná hotovost „na poukaz“: účel povinný, bez zpětného data, v EET hned s částkou určenou k čerpání');
+  ok('volná hotovost „na poukaz“: účel povinný, bez zpětného data, v EET hned jako běžná tržba');
 
   assert.deepEqual(chyby, [], 'žádné chyby JavaScriptu');
   await b.close(); await db.end();

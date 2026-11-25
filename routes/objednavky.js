@@ -1074,8 +1074,6 @@ router.post('/:id/platby', vyzadovatAdmina, (req, res) => { const od = new Date(
       if (castka > volno) throw new evidence.ChybaEvidence(400, `Z platby zbývá k přiřazení jen ${volno} Kč.`);
       zapis = (await client.query('INSERT INTO platby_prirazeni (klic, platba_id, objednavka_id, castka) VALUES ($1,$2,$3,$4) RETURNING *',
         ['prirazeni:' + b.klic, platba.id, id, castka])).rows[0];
-      // EET: tržba vznikla při přijetí; byla-li platba přijata jako „na poukaz“, opraví se rozdělení
-      await eetUdalosti.srovnatVolnou(client, platba.id, 'prirazeni:' + b.klic);
     } else {
       const osobne = o.doprava === 'osobni_odber' && o.platba === 'na_prodejne';
       const povolene = osobne ? ['hotovost', 'karta', 'qr'] : ['prevod'];

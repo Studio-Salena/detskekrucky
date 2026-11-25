@@ -91,28 +91,37 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     assert.equal(res.statusCode, 400);
     assert.equal(await pocetUdalosti(), pred);
 
-    // A2 prodej poukazu kartou = tržba s částkou určenou k čerpání
+    // Pravidla poukazů (rozhodnutí majitelky 25. 11. 2026): prodej poukazu = běžná tržba,
+    // uplatnění poukazu se neeviduje, eviduje se jen doplatek zákazníka.
+    // A2 prodej poukazu kartou = běžná tržba (bez urceno_cerp_zuct)
     res = await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-poukaz-1', hodnota: 1000, platba: 'karta', zakoupeno_kde: 'prodejna' } });
     const pk = res.body;
-    assert.deepEqual(castky(await jedna('prodej', pk.prodej.id)), ['ceka', 1000, 1000, null]);
-    // A3 celý nákup zaplaceným poukazem = čerpání (cerp_zuct) a je i v celkové částce
+    assert.deepEqual(castky(await jedna('prodej', pk.prodej.id)), ['ceka', 1000, null, null]);
+    // A3 celý nákup zaplaceným poukazem = žádná tržba (peníze se evidovaly při prodeji poukazu)
     res = await prodat({ klic: 'eet-cerpani-1', platba: 'poukaz', poukaz_kod: pk.kod, polozky: [polozka(2, 300)] });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     const cerpani = res.body;
-    assert.deepEqual(castky(await jedna('prodej', cerpani.id)), ['ceka', 300, null, 300]);
-    // A4 poukaz + doplatek = JEDNA zpráva (ne zpráva za každý řádek plateb)
+    assert.deepEqual(await udalostiDokladu('prodej', cerpani.id), [], 'uplatnění poukazu se neeviduje');
+    assert.deepEqual(cerpani.eet, [], 'pokladna nedostane žádný stav EET');
+    // A4 poukaz + doplatek = jen doplatek
     res = await prodat({ klic: 'eet-doplatek-1', platba: 'poukaz', poukaz_kod: pk.kod, doplatek_platba: 'hotovost', polozky: [polozka(1, 1000)] });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     const doplatek = res.body;
-    assert.deepEqual(castky(await jedna('prodej', doplatek.id)), ['ceka', 1000, null, 700]);
-    // A5 darovaný poukaz + doplatek: peníze se evidují, darovaná část čeká na rozhodnutí (ne zaplacená, ne vynechaná)
+    assert.deepEqual(castky(await jedna('prodej', doplatek.id)), ['ceka', 300, null, null]);
+    // A5 darovaný poukaz + doplatek: eviduje se jen doplatek, darovaná část nic (ani událost k rozhodnutí)
     const dar = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-dar-1', hodnota: 500, druh: 'dar', zakoupeno_kde: 'prodejna' } })).body;
-    assert.equal(await pocetUdalosti(), pred + 3, 'darovaný poukaz (bez peněz) tržbu netvoří');
+    assert.equal(await pocetUdalosti(), pred + 2, 'darovaný poukaz (bez peněz) tržbu netvoří');
     res = await prodat({ klic: 'eet-dar-prodej-1', platba: 'poukaz', poukaz_kod: dar.kod, doplatek_platba: 'karta', polozky: [polozka(1, 800)] });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    const sDarem = await udalostiDokladu('prodej', res.body.id);
-    assert.deepEqual(sDarem.map(castky), [['ceka', 300, null, null], ['rozhodnuti', 500, null, 500]]);
-    assert.match(sDarem[1].rozhodnuti_duvod, /darovaného nebo nedoloženého/);
-    const rozhodnutiId = sDarem[1].id;
+    assert.deepEqual((await udalostiDokladu('prodej', res.body.id)).map(castky), [['ceka', 300, null, null]]);
+    // Stav „vyžaduje rozhodnutí“ pravidla už nevytvářejí, databáze a admin ho ale dál umějí
+    // (trigger, rozhodnutí s odůvodněním, odeslání až po rozhodnutí) – jedna taková událost ručně
+    const rozhodovaci = (await q(`INSERT INTO eet_udalosti (klic, zdroj_typ, zdroj_id, stav, prostredi, typ, eic, id_provoz, id_pokl, porad_cis, dat_trzby,
+        celk_trzba, lhuta_do, podklady, rozhodnuti_duvod, dalsi_pokus_at)
+      SELECT 'test-rozhodnuti', 'prodej', $2, 'rozhodnuti', prostredi, 'trzba', eic, id_provoz, id_pokl,
+        split_part(porad_cis, '-', 1) || '-' || lpad(nextval('eet_porad_seq')::text, 6, '0'), dat_trzby, 500, lhuta_do, '{}', 'Ruční test stavu k rozhodnutí.', now()
+      FROM eet_udalosti WHERE id = $1 RETURNING *`, [u1.id, cerpani.id]))[0];
+    const rozhodnutiId = rozhodovaci.id;
 
     // A6 vratka v hotovosti k evidované účtence = záporná tržba
     res = await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'eet-vratka-1', prodej_id: hotove.id, polozky: [vratit(1)], castka: 400, zpusob_vraceni: 'hotovost' } });
@@ -120,13 +129,13 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     const vr1 = await jedna('vratka', res.body.id);
     assert.deepEqual(castky(vr1), ['ceka', -400, null, null]);
     assert.equal(vr1.typ, 'oprava');
-    // A7 vrácení zboží placeného poukazem zpět na poukaz = storno čerpání (celk −, cerp −)
+    // A7 vrácení zboží placeného poukazem zpět na poukaz = žádné peníze, žádná tržba
     res = await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'eet-vratka-2', prodej_id: cerpani.id, polozky: [vratit(2)], castka: 0 } });
     const vr2 = res.body;
     assert.equal((await udalostiDokladu('vratka', vr2.id)).length, 0, 'vratka bez peněz sama tržbu netvoří');
     res = await zavolat(poukazy, 'post', '/:id/pripsat', { params: { id: String(pk.id) }, body: { klic: 'eet-pripsani-1', castka: 300, vratka_id: vr2.id } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.deepEqual(castky(await jedna('vratka', vr2.id)), ['ceka', -300, null, -300]);
+    assert.equal((await udalostiDokladu('vratka', vr2.id)).length, 0, 'připsání na poukaz se neeviduje');
     // A8 výměna s doplatkem = jen doplatek; výměna s vráceným rozdílem = jen rozdíl (−)
     const levny = (await prodat({ klic: 'eet-levny-1', platba: 'hotovost', polozky: [polozka(2, 500)] })).body;
     res = await zavolat(prodejna, 'post', '/vymeny', { body: { klic: 'eet-vymena-1', prodej_id: levny.id, vracene: [{ ...polozka(2, 500) }], nove: [polozka(1, 1000)], zapocet: 500, platba: 'karta' } });
@@ -150,7 +159,7 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     res = await zavolat(objednavky, 'post', '/:id/platby/vraceni', { params: { id: String(obj.id) }, body: { klic: 'eet-odber-vr-1', zpusob: 'hotovost', castka: 200 } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.deepEqual((await udalostiDokladu('objednavka', obj.id)).map(castky), [['ceka', 1200, null, null], ['ceka', -200, null, null]]);
-    // A10 poukaz z e-shopu zaplacený u pultu + odstoupení od nákupu (vrácení celé hodnoty = storno nabití: celk −, urceno −)
+    // A10 poukaz z e-shopu zaplacený u pultu + odstoupení od nákupu (vrácení peněz = záporná tržba)
     const epRes = await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-eshop-1', hodnota: 500, zakoupeno_kde: 'eshop' } });
     assert.equal(epRes.statusCode, 200, JSON.stringify(epRes.body));
     const ep = epRes.body;
@@ -159,7 +168,7 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     res = await zavolat(poukazy, 'post', '/:id/vraceni', { params: { id: String(ep.id) }, body: { klic: 'eet-eshop-vr-1', zpusob: 'hotovost', odstoupeno_dne: require('../lib/poukazPlatnost').dnesVPraze(), prevzato_dne: require('../lib/poukazPlatnost').dnesVPraze() } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.deepEqual((await udalostiDokladu('poukaz', ep.id)).map(castky), [['ceka', 500, 500, null], ['ceka', -500, -500, null]]);
+    assert.deepEqual((await udalostiDokladu('poukaz', ep.id)).map(castky), [['ceka', 500, null, null], ['ceka', -500, null, null]]);
     // A11 převod se neeviduje (prodej poukazu převodem, platba objednávky převodem)
     const prevodem = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-prevod-1', hodnota: 500, platba: 'prevod', zakoupeno_kde: 'prodejna' } })).body;
     assert.equal((await udalostiDokladu('prodej', prevodem.prodej.id)).length, 0);
@@ -181,7 +190,7 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     assert.equal(res.statusCode, 409);
 
     // A14 volná HOTOVOST „za zboží“, později přiřazená poukazu: tržba vznikla při přijetí; přiřazení
-    // nevytvoří druhou tržbu ani nepřepíše původní zprávu – vznikne opravná dvojice (−1000 | +1000 z toho 1000 k čerpání)
+    // nevytvoří druhou tržbu, nepřepíše původní zprávu a opravy nevznikají (prodej poukazu je stejná tržba)
     const volnaUdalosti = id => q('SELECT * FROM eet_udalosti WHERE volna_platba_id = $1 ORDER BY id', [id]);
     res = await zavolat(evRouter, 'post', '/volna', { body: { klic: 'eet-volna-zbozi-1', zpusob: 'hotovost', castka: 1000, ucel: 'zbozi' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
@@ -195,42 +204,36 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     res = await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(ep3.id) }, body: { klic: 'eet-prirazeni-volna-1', platba_id: vz.id } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     vu = await volnaUdalosti(vz.id);
-    assert.deepEqual(vu.map(castky), [['ceka', 1000, null, null], ['ceka', -1000, null, null], ['ceka', 1000, 1000, null]]);
-    assert.deepEqual(vu.map(u => u.typ), ['trzba', 'oprava', 'trzba']);
-    assert.equal(vu.reduce((a, u) => a + Number(u.celk_trzba), 0), 1000, 'celková tržba z platby zůstává 1000 (žádná druhá tržba)');
+    assert.deepEqual(vu.map(castky), [['ceka', 1000, null, null]], 'přiřazení poukazu nic neopravuje');
     assert.deepEqual((await q('SELECT dat_trzby, celk_trzba, porad_cis FROM eet_udalosti WHERE id = $1', [puvodniVolna.id]))[0],
       { dat_trzby: puvodniVolna.dat_trzby, celk_trzba: puvodniVolna.celk_trzba, porad_cis: puvodniVolna.porad_cis }, 'původní zpráva beze změny');
-    assert.equal(new Set(vu.map(u => u.porad_cis)).size, 3, 'každá oprava má vlastní pořadové číslo');
     // opakované přiřazení (stejný klíč) nic nezdvojí
     res = await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(ep3.id) }, body: { klic: 'eet-prirazeni-volna-1', platba_id: vz.id } });
     assert.equal(res.body.opakovane, true);
-    assert.equal((await volnaUdalosti(vz.id)).length, 3);
+    assert.equal((await volnaUdalosti(vz.id)).length, 1);
     // částečné vrácení peněz za poukaz neexistuje (jen odstoupení = celá hodnota) – nic se nezapíše
     res = await zavolat(poukazy, 'post', '/:id/vraceni', { params: { id: String(ep3.id) }, body: { klic: 'eet-volna-vraceni-1', zpusob: 'hotovost', castka: 300, odstoupeno_dne: require('../lib/poukazPlatnost').dnesVPraze() } });
     assert.equal(res.statusCode, 400, JSON.stringify(res.body));
     assert.deepEqual((await udalostiDokladu('poukaz', ep3.id)).filter(u => u.zdroj_typ === 'poukaz'), []);
-    // čerpání takového poukazu = zaplacený kredit (cerp_zuct)
+    // uplatnění takového poukazu se neeviduje
     res = await prodat({ klic: 'eet-volna-cerpani-1', platba: 'poukaz', poukaz_kod: ep3.kod, polozky: [polozka(2, 500)] });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.deepEqual(castky(await jedna('prodej', res.body.id)), ['ceka', 500, null, 500]);
+    assert.deepEqual(await udalostiDokladu('prodej', res.body.id), []);
 
-    // A15 volná KARTA „na poukaz“ přiřazená (částí) objednávce a pak storno přiřazení: oprava tam i zpět
+    // A15 volná KARTA „na poukaz“ přiřazená (částí) objednávce a pak storno přiřazení: tržba beze změny
     res = await zavolat(evRouter, 'post', '/volna', { body: { klic: 'eet-volna-poukaz-1', zpusob: 'karta', castka: 800, ucel: 'poukaz' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     const vp = res.body;
     assert.equal(Number(vp.urceno_k_cerpani), 800);
-    assert.deepEqual((await volnaUdalosti(vp.id)).map(castky), [['ceka', 800, 800, null]]);
+    assert.deepEqual((await volnaUdalosti(vp.id)).map(castky), [['ceka', 800, null, null]]);
     const obj2 = (await q("INSERT INTO objednavky (stav, celkem, doprava, platba) VALUES ('nova', 500, 'zasilkovna', 'prevod') RETURNING id"))[0];
     res = await zavolat(objednavky, 'post', '/:id/platby', { params: { id: String(obj2.id) }, body: { klic: 'eet-prirazeni-obj-1', platba_id: vp.id, castka: 500 } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.deepEqual((await volnaUdalosti(vp.id)).map(castky), [['ceka', 800, 800, null], ['ceka', -500, -500, null], ['ceka', 500, null, null]]);
+    assert.deepEqual((await volnaUdalosti(vp.id)).map(castky), [['ceka', 800, null, null]]);
     const prirazeniObj = res.body.zapis.id;
     res = await zavolat(evRouter, 'post', '/prirazeni/:id/storno', { params: { id: String(prirazeniObj) }, body: { klic: 'eet-prirazeni-obj-storno-1' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    vu = await volnaUdalosti(vp.id);
-    assert.deepEqual(vu.slice(3).map(castky), [['ceka', -500, null, null], ['ceka', 500, 500, null]]);
-    assert.equal(vu.reduce((a, u) => a + Number(u.urceno_cerp_zuct || 0), 0), 800, 'po stornu přiřazení je celá platba zase určená k čerpání');
-    assert.equal(vu.reduce((a, u) => a + Number(u.celk_trzba), 0), 800);
+    assert.deepEqual((await volnaUdalosti(vp.id)).map(castky), [['ceka', 800, null, null]]);
 
     // A16 storno omylem zapsaného příjmu u evidované účtenky = záporná (opravná) tržba
     const omyl = (await prodat({ klic: 'eet-storno-1', platba: 'hotovost', polozky: [polozka(2, 500)] })).body;
@@ -288,7 +291,7 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
       assert.equal(o.cerp, u.cerp_zuct == null ? null : Number(u.cerp_zuct).toFixed(2));
     }
     assert.equal((await q("SELECT COUNT(*)::int n FROM eet_udalosti WHERE stav = 'rozhodnuti'"))[0].n, 1, 'rozhodovací událost se neodeslala');
-    assert.ok(fs1.prijate.every(p => p.poradCis !== sDarem[1].porad_cis));
+    assert.ok(fs1.prijate.every(p => p.poradCis !== rozhodovaci.porad_cis));
     souhrn = await f1.zpracovat({ limit: 100 });
     assert.equal(souhrn.zpracovano, 0, 'potvrzené se znovu neodesílají');
     await assert.rejects(q("UPDATE eet_udalosti SET pok = 'jiny' WHERE id = $1", [u1.id]), /uzavřená/);

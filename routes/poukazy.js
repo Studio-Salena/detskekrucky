@@ -399,8 +399,6 @@ router.post('/:id/platba', vyzadovatAdmina, async (req, res) => {
         if (!volna || volna.zdroj_typ !== 'volna' || volna.typ !== 'prijem') throw new evidence.ChybaEvidence(400, 'Přiřadit jde jen volnou platbu (bez dokladu).');
         if (volno < hodnota) throw new evidence.ChybaEvidence(400, `Z platby zbývá k přiřazení jen ${volno} Kč – poukaz za ${hodnota} Kč jí uhradit nejde (částečná úhrada není podporovaná).`);
         await client.query('INSERT INTO platby_prirazeni (klic, platba_id, poukaz_id, castka) VALUES ($1,$2,$3,$4)', ['prirazeni-poukaz:' + b.klic, volna.id, poukaz.id, hodnota]);
-        // EET: tržba vznikla už při přijetí; změnil-li se tím účel, vzniknou opravné události
-        await eetUdalosti.srovnatVolnou(client, volna.id, 'prirazeni-poukaz:' + b.klic);
         platba = volna;
       } else {
         if (!['hotovost', 'karta', 'qr', 'prevod'].includes(data.zpusob)) throw new evidence.ChybaEvidence(400, 'Vyberte způsob platby.');

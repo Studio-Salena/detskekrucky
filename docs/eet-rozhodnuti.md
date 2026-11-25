@@ -1,6 +1,27 @@
 # EET – otevřená rozhodnutí před produkční evidencí
 
-Stav k 18. 11. 2026. Tato pravidla **nejsou uzavřená**. Aplikace je zatím řeší opatrně: nic
+Body 1–4 jsou **uzavřené rozhodnutím majitelky 25. 11. 2026** (souhrn níže), bod 5 zůstává otevřený.
+Původní popis nejasností je u každého bodu ponechán jako podklad.
+
+## Rozhodnutí 25. 11. 2026 (majitelka)
+
+1. **Darovaný poukaz:** eviduje se jen doplatek zákazníka, čerpání daru ne.
+2. **Historické (nedoložené) poukazy:** čerpání se neeviduje.
+3. **Poukazy obecně:** eviduje se příjem platby za poukaz (prodej, nabití karty) jako běžná tržba
+   `celk_trzba`, uplatnění poukazu se neeviduje. `urceno_cerp_zuct` ani `cerp_zuct` se neuvádějí.
+   Vrácení zboží na poukaz (bez peněz) se neeviduje, vrácení peněz za poukaz u pultu = záporná tržba.
+4. **Volná platba:** z bodu 3 plyne, že změna účelu (zboží ↔ poukaz) tržbu nemění – opravné zprávy
+   nevznikají.
+
+Pozor: bod 3 se liší od výkladu kap. 13 (voucher na blíže nespecifikované zboží = omezená síť,
+eviduje se nabití i čerpání). Doporučeno nechat rozhodnutí potvrdit účetní; při změně by se
+pravidlo upravilo v `lib/eetUdalosti.js` (`spocitat`) a už odeslané zprávy by se nepřepisovaly.
+
+Implementace: `lib/eetUdalosti.js`, testy `test/eet-postgres.test.js` (A2–A15).
+
+---
+
+Stav k 18. 11. 2026 (původní text). Tato pravidla **nebyla uzavřená**. Aplikace je zatím řeší opatrně: nic
 neeviduje potichu a nic nepředstírá. Úspěšné odeslání na Playground jen dokazuje, že zpráva
 technicky prošla (formát, podpis, kritické kontroly). **Neříká nic o tom, zda je obchodní
 pravidlo správné.** Playground nekontroluje, jestli má poukaz být `urceno_cerp_zuct`, ani jestli
@@ -15,7 +36,7 @@ Kam s dotazy:
 
 ---
 
-## 1. Darovaný kredit (poukaz zdarma)
+## 1. Darovaný kredit (poukaz zdarma) – UZAVŘENO 25. 11. 2026
 
 **Jak to funguje teď:** čerpání darovaného kreditu vytvoří samostatnou událost ve stavu
 „vyžaduje rozhodnutí“. Ta se neodešle. Peníze zaplacené k nákupu navíc (doplatek) se evidují
@@ -41,7 +62,7 @@ nezkreslilo `cerp_zuct` proti `urceno_cerp_zuct`, protože nabití nikdy neprob�
 4. Podle odpovědi upravit pravidlo v `lib/evidencePlateb.js` (`pravidloEet`: darovaný → `nevyreseno`)
    na konečné pravidlo. Rozhodnutí přijatá v adminu do té doby zůstanou zaznamenaná.
 
-## 2. Nedoložený kredit (historické poukazy bez dokladu prodeje)
+## 2. Nedoložený kredit (historické poukazy bez dokladu prodeje) – UZAVŘENO 25. 11. 2026
 
 **Jak to funguje teď:** zůstatek poukazu z doby před evidencí plateb dostane při prvním použití
 vklad „počáteční stav“ s původem `nedolozeny`. Jeho čerpání vytvoří událost „vyžaduje rozhodnutí“
@@ -63,7 +84,7 @@ Otevřené otázky:
 3. Stanovisko poradkyně k přechodným ustanovením (úplné znění zákona je na eet.gov.cz) a k čerpání
    kreditu nabitého před účinností.
 
-## 3. Klasifikace dárkových poukazů (omezená síť ×, nebo poukaz na konkrétní zboží)
+## 3. Klasifikace dárkových poukazů (omezená síť ×, nebo poukaz na konkrétní zboží) – UZAVŘENO 25. 11. 2026
 
 **Jak to funguje teď:**
 - prodej a nabití poukazu (i plastové karty) se eviduje jako `celk_trzba` + `urceno_cerp_zuct`,
@@ -90,7 +111,7 @@ o výklad, ne o potvrzené pravidlo. Při opačném výkladu by se čerpání ne
 3. Při opačném výkladu změnit mapování v `lib/eetUdalosti.js` (`spocitat`) a vyjasnit, co s už
    evidovanými zprávami (oprava novými událostmi, ne přepis).
 
-## 4. Datum opravných zpráv u volné platby
+## 4. Datum opravných zpráv u volné platby – ODPADÁ (opravy nevznikají)
 
 **Jak to funguje teď:** účel volné platby u pultu se zadává při přijetí, tržba vzniká hned.
 Když pozdější přiřazení účel změní, vzniknou dvě opravné zprávy, obě **s datem a časem opravy**:
