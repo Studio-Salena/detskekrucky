@@ -6515,13 +6515,14 @@ function tiskUctenkyData(prodej, cislo) {
     <div class="logo">Dětské krůčky</div>
     <div style="font-size:12px">Barefoot obuv</div>
     <div style="font-size:12px">Monika Škarpichová | IČO: 24354635</div>
-    <div style="font-size:12px">Holešovská 752, Hulín 768 24</div>
+    <div style="font-size:12px">Sídlo: Včelín 1164, 768 24 Hulín</div>
+    <div style="font-size:12px">Provozovna: Holešovská 752, 768 24 Hulín</div>
     <div style="font-size:11px;margin-top:4px">Fyzická osoba zapsaná v živnostenském rejstříku vedeném MÚ Kroměříž.</div>
   </div>
   <div class="divider"></div>
   <div class="row"><span>Účtenka č.:</span><span>${escH(cislo)}</span></div>
-  <div class="row"><span>Datum:</span><span>${datum.toLocaleDateString('cs-CZ')}</span></div>
-  <div class="row"><span>Čas:</span><span>${datum.toLocaleTimeString('cs-CZ',{hour:'2-digit',minute:'2-digit'})}</span></div>
+  <div style="margin-top:2px">Datum vystavení a platby:</div>
+  <div class="row"><span>${datum.toLocaleDateString('cs-CZ')}</span><span>${datum.toLocaleTimeString('cs-CZ',{hour:'2-digit',minute:'2-digit'})}</span></div>
   ${prodej.zakaznik?`<div class="row"><span>Zákazník:</span><span>${escH(prodej.zakaznik)}</span></div>`:''}
   <div class="divider"></div>
   <div><strong>Položky:</strong></div>
