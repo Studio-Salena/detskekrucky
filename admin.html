@@ -3265,7 +3265,9 @@ function platbyObjednavkyHtml(d) {
       <td>${p.storno_id || ['odeslana', 'dorucena'].includes(o.stav) ? '' : `<button class="btn btn-outline btn-sm" onclick="zrusitPrirazeni(${p.id}, ${o.id})">Zrušit přiřazení</button>`}</td></tr>`)).join('');
   let akce = '';
   if (o.stav !== 'zrusena' && d.zbyva > 0 && o.platba !== 'dobirka') {
-    const zpusoby = osobne ? [['hotovost', '💵 Hotovost'], ['karta', '💳 Karta'], ['qr', '📱 QR']] : [['prevod', '🏦 Převod']];
+    // QR = zaplaceno u pultu; převod předem = přišlo na účet z domova (QR z faktury
+    // nebo e-mailu) - v EET se neeviduje
+    const zpusoby = osobne ? [['hotovost', '💵 Hotovost'], ['karta', '💳 Karta'], ['qr', '📱 QR u pultu'], ['prevod', '🏦 Převod předem (přišlo na účet)']] : [['prevod', '🏦 Převod']];
     akce += `<div class="pos-dvojice" style="align-items:end;margin-top:8px">
       <div class="form-group" style="margin:0"><label for="objPlatbaZpusob">Způsob</label><select id="objPlatbaZpusob">${zpusoby.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></div>
       <div class="form-group" style="margin:0"><label for="objPlatbaCastka">Částka Kč</label><input type="number" id="objPlatbaCastka" value="${d.zbyva}" min="1" step="0.01"></div>

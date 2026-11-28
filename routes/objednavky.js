@@ -1076,13 +1076,16 @@ router.post('/:id/platby', vyzadovatAdmina, (req, res) => { const od = new Date(
         ['prirazeni:' + b.klic, platba.id, id, castka])).rows[0];
     } else {
       const osobne = o.doprava === 'osobni_odber' && o.platba === 'na_prodejne';
-      const povolene = osobne ? ['hotovost', 'karta', 'qr'] : ['prevod'];
+      // Osobní odběr jde zaplatit i předem převodem (QR z faktury / e-mailu) - to je
+      // platba na dálku, ne u pultu, a v EET se neeviduje
+      const povolene = osobne ? ['hotovost', 'karta', 'qr', 'prevod'] : ['prevod'];
+      const uPultu = osobne && data.zpusob !== 'prevod';
       if (!povolene.includes(data.zpusob)) throw new evidence.ChybaEvidence(400, `U této objednávky jde zapsat platbu: ${povolene.join(', ')}.`);
       if (data.zpusob === 'hotovost' && data.hotovost_prijato != null && data.hotovost_prijato > 0 && data.hotovost_prijato < castka) {
         throw new evidence.ChybaEvidence(400, 'Přijatá hotovost je menší než částka.');
       }
       zapis = await evidence.zapsatPlatbu(client, { klic: 'objednavka-platba:' + b.klic, typ: 'prijem', castka, zpusob: data.zpusob,
-        okolnosti: osobne ? 'osobni_odber' : 'eshop', kontaktni: osobne, zdroj_typ: 'objednavka', zdroj_id: id,
+        okolnosti: uPultu ? 'osobni_odber' : 'eshop', kontaktni: uPultu, zdroj_typ: 'objednavka', zdroj_id: id,
         poznamka: data.zpusob === 'hotovost' && data.hotovost_prijato > 0 ? `Přijato ${data.hotovost_prijato} Kč, vráceno ${evidence.kc(data.hotovost_prijato - castka)} Kč` : null });
       // EET: platba osobního odběru u pultu = tržba (převod se neeviduje)
       await eetUdalosti.zaznamenat(client, { zdroj_typ: 'objednavka', zdroj_id: id, klic: 'platba-' + b.klic });

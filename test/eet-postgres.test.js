@@ -159,6 +159,13 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     res = await zavolat(objednavky, 'post', '/:id/platby/vraceni', { params: { id: String(obj.id) }, body: { klic: 'eet-odber-vr-1', zpusob: 'hotovost', castka: 200 } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.deepEqual((await udalostiDokladu('objednavka', obj.id)).map(castky), [['ceka', 1200, null, null], ['ceka', -200, null, null]]);
+    // A9b osobní odběr zaplacený předem převodem (QR z faktury z domova): platba na dálku, tržba nevzniká
+    const objPredem = (await q("INSERT INTO objednavky (stav, celkem, doprava, platba) VALUES ('nova', 900, 'osobni_odber', 'na_prodejne') RETURNING id"))[0];
+    res = await zavolat(objednavky, 'post', '/:id/platby', { params: { id: String(objPredem.id) }, body: { klic: 'eet-odber-prevod-1', zpusob: 'prevod' } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.zbyva, 0);
+    assert.deepEqual((await q("SELECT kontaktni, okolnosti FROM platby WHERE zdroj_typ = 'objednavka' AND zdroj_id = $1", [objPredem.id])).map(p => [p.kontaktni, p.okolnosti]), [[false, 'eshop']]);
+    assert.equal((await udalostiDokladu('objednavka', objPredem.id)).length, 0, 'převod předem se v EET neeviduje');
     // A10 poukaz z e-shopu zaplacený u pultu + odstoupení od nákupu (vrácení peněz = záporná tržba)
     const epRes = await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-eshop-1', hodnota: 500, zakoupeno_kde: 'eshop' } });
     assert.equal(epRes.statusCode, 200, JSON.stringify(epRes.body));
