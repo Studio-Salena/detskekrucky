@@ -2138,9 +2138,10 @@ async function newsletterOdeslat(e) {
         </p>
         <div class="opening-hours" style="margin-top:16px;">
           <h4>🕐 Otevírací doba</h4>
-          <!-- Výchozí hodnoty pro vyhledávače a pomalé načtení = admin Nastavení → Otevírací doba (stav 19. 11. 2026).
-               Skript je po načtení přepíše aktuálními z API. Při změně v adminu upravit i tady, v plovoucím boxu
-               (#oh-table) a v JSON-LD v hlavičce – shodu hlídá test/oteviraci-doba-web.test.js. -->
+          <!-- Výchozí hodnoty pro vyhledávače a pomalé načtení. Hodinové sestavení webu je přepíše podle adminu
+               (Nastavení → Otevírací doba) tady, v plovoucím boxu (#oh-table) i v JSON-LD v hlavičce
+               (scripts/web/oteviraciDoba.js); skript v prohlížeči je po načtení přepíše z API. Ruční úprava
+               není nutná – jen musí zůstat shodné mezi sebou (test/oteviraci-doba-web.test.js). -->
           <table id="oteviraci-tabulka">
             <tr><td>Pondělí</td><td>9:00 - 11:30; 13:00 - 16:30</td></tr>
             <tr><td>Úterý</td><td>9:00 - 11:30; 15:00 - 16:30</td></tr>

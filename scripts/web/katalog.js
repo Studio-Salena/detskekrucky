@@ -45,7 +45,7 @@ async function nacistJson(zdroj, { casovyLimit = 60000 } = {}) {
 }
 
 // Render po nečinnosti spí - proto několik pokusů s rostoucí pauzou
-async function nacistExport(zdroj, { pokusy = 5, prodleva = 5000, casovyLimit = 60000, log = console.log } = {}) {
+async function nacistExport(zdroj, { pokusy = 5, prodleva = 5000, casovyLimit = 60000, log = console.log, nazev = 'export katalogu' } = {}) {
   let posledni;
   for (let i = 1; i <= pokusy; i++) {
     try {
@@ -54,11 +54,11 @@ async function nacistExport(zdroj, { pokusy = 5, prodleva = 5000, casovyLimit = 
       return data;
     } catch (e) {
       posledni = e;
-      log(`  export katalogu: pokus ${i}/${pokusy} selhal (${e.name === 'AbortError' ? 'vypršel čas' : e.message})`);
+      log(`  ${nazev}: pokus ${i}/${pokusy} selhal (${e.name === 'AbortError' ? 'vypršel čas' : e.message})`);
       if (i < pokusy) await cekat(prodleva * i);
     }
   }
-  throw new Error(`Export katalogu se nepodařilo načíst: ${posledni && (posledni.name === 'AbortError' ? 'vypršel čas' : posledni.message)}`);
+  throw new Error(`${nazev[0].toUpperCase() + nazev.slice(1)} se nepodařilo načíst: ${posledni && (posledni.name === 'AbortError' ? 'vypršel čas' : posledni.message)}`);
 }
 
 // Manifest minulého nasazení (katalog-verze.json na webu). Nedostupný = první nasazení.

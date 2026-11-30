@@ -2,7 +2,7 @@
 // (#oh-table) a JSON-LD prodejny pro vyhledávače. Skript je po načtení přepíše daty z adminu, ale
 // vyhledávač a pomalé připojení vidí statické hodnoty – musí si odpovídat (dřív byla v HTML sobota
 // „Zavřeno“, i když prodejna měla otevřeno). Test hlídá shodu mezi sebou; shodu s adminem
-// zajistí ruční úprava při změně otevírací doby (komentář u tabulky v index.html).
+// zajistí hodinové sestavení webu (scripts/web/oteviraciDoba.js, test/web-oteviraci-doba.test.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

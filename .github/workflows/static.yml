@@ -81,7 +81,7 @@ jobs:
           node-version: 20
       - name: Test public file rules
         # Jen vestavěné moduly Node - bez npm install
-        run: node --test test/web-verejne-soubory.test.js test/web-katalog.test.js
+        run: node --test test/web-verejne-soubory.test.js test/web-katalog.test.js test/web-oteviraci-doba.test.js
       - name: Build and check public site
         id: sestaveni
         # Čistý _site/ jen s povolenými soubory + stránky katalogu + kontroly; chyba = konec, nic se nenahraje.
@@ -91,7 +91,8 @@ jobs:
           ZDROJ: ${{ github.event_name == 'workflow_dispatch' && inputs.obsah_z != '' && '_obsah' || '.' }}
           JEN_PRI_ZMENE: ${{ github.event_name == 'schedule' }}
           POVOLIT_POKLES: ${{ github.event_name == 'workflow_dispatch' && inputs.povolit_velky_pokles }}
-        run: node scripts/web/sestavit-web.js _site --zdroj "$ZDROJ" --katalog https://detskekrucky1.onrender.com/api/katalog/export --predchozi https://www.detskekrucky.cz/katalog-verze.json
+        # Otevírací doba z adminu se přepíše i v index.html pro vyhledávače (scripts/web/oteviraciDoba.js).
+        run: node scripts/web/sestavit-web.js _site --zdroj "$ZDROJ" --katalog https://detskekrucky1.onrender.com/api/katalog/export --oteviraci https://detskekrucky1.onrender.com/api/nastaveni/oteviraci-doba --predchozi https://www.detskekrucky.cz/katalog-verze.json
       - name: Setup Pages
         if: steps.sestaveni.outputs.nasadit == 'true'
         uses: actions/configure-pages@v5

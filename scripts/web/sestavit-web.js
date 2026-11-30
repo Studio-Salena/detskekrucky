@@ -6,6 +6,8 @@
 //
 // vystup   výchozí _site (v kořeni repozitáře); existující adresář se smaže jen když
 //          se jmenuje _site, nebo s --prepsat
+// --oteviraci <url|soubor>  otevírací doba z adminu (GET /api/nastaveni/oteviraci-doba) – jen spolu
+//          s --katalog; přepíše ji v index.html pro vyhledávače (scripts/web/oteviraciDoba.js)
 // --zdroj  odkud vzít veřejný obsah (výchozí tento repozitář). Pro NÁVRAT webu na starší
 //          obsah: workflow si starší commit stáhne do _obsah/ a sestaví ho s DNEŠNÍM seznamem
 //          povolených souborů a dnešními kontrolami - celý repozitář se nikdy nepublikuje.
@@ -25,6 +27,7 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { SOUBORY, OVEROVACI_VZORY, GENEROVANE_VZORY, ZAKAZANE_VZORY, ZAKAZANY_OBSAH, NE_ODKAZY } = require('./verejne-soubory');
 const katalog = require('./katalog');
+const oteviraciDoba = require('./oteviraciDoba');
 
 const KOREN = path.resolve(__dirname, '..', '..');
 const DOMENA = /https?:\/\/(?:www\.)?detskekrucky\.cz(\/[^\s'"`<>)\\]*)?/g;
@@ -238,7 +241,7 @@ function souhrn(vystup, soubory) {
 function parametry(argv, env = process.env) {
   const vysledek = {
     prepsat: false, zdroj: KOREN, vystup: path.join(KOREN, '_site'),
-    katalog: null, predchozi: null, minModelu: 50,
+    katalog: null, predchozi: null, oteviraci: null, minModelu: 50,
     // V GitHub Actions z prostředí: hodinový běh nasazuje jen při změně, ruční běh smí povolit velký pokles
     jenPriZmene: env.JEN_PRI_ZMENE === 'true',
     povolitPokles: env.POVOLIT_POKLES === 'true'
@@ -254,6 +257,7 @@ function parametry(argv, env = process.env) {
     if (a === '--prepsat') vysledek.prepsat = true;
     else if (a === '--zdroj') vysledek.zdroj = path.resolve(hodnota(++i, '--zdroj'));
     else if (a === '--katalog') vysledek.katalog = hodnota(++i, '--katalog');
+    else if (a === '--oteviraci') vysledek.oteviraci = hodnota(++i, '--oteviraci');
     else if (a === '--predchozi') vysledek.predchozi = hodnota(++i, '--predchozi');
     else if (a === '--min-modelu') vysledek.minModelu = Number(hodnota(++i, '--min-modelu'));
     else if (a === '--jen-pri-zmene') vysledek.jenPriZmene = true;
@@ -280,6 +284,27 @@ function otiskWebu(vystup) {
   return h.digest('hex');
 }
 
+// Otevírací doba z adminu do _site/index.html. Text, který nejde spolehlivě převést, nepřepíše
+// web nesmyslem: použije se poslední dobrá doba z minulého nasazení (katalog-verze.json), jinak
+// zůstanou hodnoty z repozitáře. Vrací texty, které se opravdu použily (uloží se do manifestu).
+function pouzitOteviraciDobu(vystup, data, predchozi, log) {
+  const soubor = path.join(vystup, 'index.html');
+  const kandidati = [['z adminu', data]];
+  const minula = predchozi && predchozi.oteviraci_doba;
+  if (minula) kandidati.push(['z minulého nasazení', minula]);
+  for (const [i, [odkud, texty]] of kandidati.entries()) {
+    const { dny, chyby } = oteviraciDoba.prevest(texty);
+    if (chyby.length) {
+      log(`  ⚠ Otevírací doba ${odkud} nejde převést pro vyhledávače (${chyby.join('; ')})${i + 1 < kandidati.length ? '' : ' – v index.html zůstávají hodnoty z repozitáře'}.`);
+      continue;
+    }
+    fs.writeFileSync(soubor, oteviraciDoba.vlozit(fs.readFileSync(soubor, 'utf8'), dny));
+    if (i > 0) log(`  ⚠ Pro vyhledávače použita poslední dobrá otevírací doba ${odkud}. Opravte text v adminu (Nastavení → Otevírací doba).`);
+    return Object.fromEntries(dny.map(d => [d.klic, d.text === '—' ? '' : d.text]));
+  }
+  return null;
+}
+
 function zapsatVystupActions(nasadit, env = process.env) {
   if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `nasadit=${nasadit ? 'true' : 'false'}\n`);
 }
@@ -300,9 +325,10 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
   if (p.katalog && !vse.length) {
     // Katalog: načíst, zkontrolovat a teprve pak generovat. Chyba = nic se nenasadí.
     try {
-      const [data, predchozi] = await Promise.all([
+      const [data, predchozi, oteviraci] = await Promise.all([
         katalog.nacistExport(p.katalog, { log, ...nacitani }),
-        katalog.nacistPredchozi(p.predchozi)
+        katalog.nacistPredchozi(p.predchozi),
+        p.oteviraci ? katalog.nacistExport(p.oteviraci, { log, ...nacitani, nazev: 'otevírací doba' }) : null
       ]);
       const kontrola = katalog.overitExport(data, predchozi, { minModelu: p.minModelu, povolitPokles: p.povolitPokles });
       for (const v of kontrola.varovani) log(`  ⚠ ${v}`);
@@ -310,6 +336,7 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
       else {
         const statickySitemap = fs.readFileSync(path.join(zdroj, 'sitemap.xml'), 'utf8');
         const vysledek = katalog.generovat(data, vystup, { indexovat: katalog.INDEXOVAT, predchozi, statickySitemap });
+        const doba = p.oteviraci ? pouzitOteviraciDobu(vystup, oteviraci, predchozi, log) : null;
         const manifest = {
           verze_formatu: katalog.VERZE_FORMATU,
           sestaveno: new Date().toISOString(),
@@ -317,6 +344,7 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
           indexovat: katalog.INDEXOVAT,
           otisk: otiskWebu(vystup),
           pocty: vysledek.pocty,
+          ...(p.oteviraci ? { oteviraci_doba: doba } : {}),
           stranky: vysledek.stranky
         };
         fs.writeFileSync(path.join(vystup, 'katalog-verze.json'), JSON.stringify(manifest, null, 1) + '\n');
