@@ -28,7 +28,6 @@ test('produkce se nezapne bez výslovného povolení a počátku evidence', () =
   for (const spatne of ['1', 'true', 'ANO', 'ano ', 'yes']) {
     assert.throws(() => nacist({ ...produkce, EET_PRODUKCE_POVOLENA: spatne }, TED), /EET_PRODUKCE_POVOLENA=ano/, spatne);
   }
-  assert.throws(() => nacist({ ...produkce, EET_PRODUKCE_OD: undefined }, TED), /EET_PRODUKCE_OD/);
   assert.throws(() => nacist({ ...produkce, EET_PRODUKCE_OD: '2027-01-01' }, TED), /časovou zónou/, 'bez zóny ne');
   assert.throws(() => nacist({ ...produkce, EET_PRODUKCE_OD: 'zítra' }, TED), /EET_PRODUKCE_OD/);
   assert.throws(() => nacist({ ...produkce, EET_PRODUKCE_OD: '2026-10-31T23:00:00+01:00' }, TED), /minimálním datem/);
@@ -66,6 +65,23 @@ test('úplná produkční konfigurace: produkční adresa, podepisující, vlast
   const p = popis(k);
   assert.equal(p.produkce_od, '2026-12-31T23:00:00.000Z');
   assert.equal(JSON.stringify(p).includes('BEGIN'), false);
+});
+
+test('produkce bez EET_PRODUKCE_OD = připraveno k zapnutí v adminu (bez počátku), ostatní kontroly platí dál', () => {
+  for (const od of [undefined, '', '   ']) {
+    const k = nacist({ ...produkce, EET_PRODUKCE_OD: od }, TED);
+    assert.equal(k.prostredi, 'produkce');
+    assert.equal(k.produkceOd, null);
+    assert.equal(k.zapnutiVAdminu, true);
+    assert.equal(popis(k).zapnuti_v_adminu, true);
+    assert.equal(popis(k).produkce_od, null);
+  }
+  assert.equal(nacist(produkce, TED).zapnutiVAdminu, false, 'pevný počátek = naplánované zapnutí, bez tlačítka');
+  // bez povolení, s cizím certifikátem nebo jiným EIČ se nepřipraví ani k zapnutí
+  const bezOd = { ...produkce, EET_PRODUKCE_OD: undefined };
+  assert.throws(() => nacist({ ...bezOd, EET_PRODUKCE_POVOLENA: undefined }, TED), /EET_PRODUKCE_POVOLENA=ano/);
+  assert.throws(() => nacist({ ...bezOd, EET_EIC: 'CZ1212121218' }, TED), /neshoduje/);
+  assert.throws(() => nacist({ ...bezOd, EET_CERT_PEM: FIX('test-pokl.pem'), EET_KLIC_PEM: FIX('test-pokl-klic.pem') }, TED), /jiný vydavatel/);
 });
 
 test('popis konfigurace pro admin neobsahuje klíč ani certifikát', () => {

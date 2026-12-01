@@ -31,6 +31,9 @@ router.get('/stav', async (req, res) => {
         GROUP BY 1, 2, 3, 4 ORDER BY 1`, [konfig.prostredi, konfig.eic, konfig.idProvoz, konfig.idPokl])).rows : [];
     const provoz = (await pool.query('SELECT prostredi, zapnuto_od FROM eet_provoz ORDER BY prostredi')).rows;
     const f = fronta.hlavniFronta();
+    // připraveno k zapnutí v adminu: konfigurace platí, ale počátek evidence ještě nikdo nezapsal
+    const zacatek = konfig && konfig.zapnutiVAdminu ? provoz.find(p => p.prostredi === konfig.prostredi) : null;
+    const cekaNaZapnuti = !!(konfig && konfig.zapnutiVAdminu && !zacatek);
     const upozorneni = [];
     if (chyba) upozorneni.push('Konfigurace EET je odmítnutá: ' + chyba + ' Události nevznikají a nic se neodesílá.');
     if (konfig && konfig.testovaci) upozorneni.push('Testovací prostředí Playground – potvrzení (POK) NEJSOU evidencí tržeb.');
@@ -41,8 +44,11 @@ router.get('/stav', async (req, res) => {
     if (konfig && !f) upozorneni.push('Fronta odesílání neběží (server ji nespustil).');
     for (const j of jine) upozorneni.push(`${j.n} neodeslaných událostí z prostředí „${j.prostredi}“ (${j.eic}, jednotka ${j.id_provoz}, pokladna ${j.id_pokl}) – tímto nastavením se neodešlou (žádný přenos testovacích událostí do produkce).`);
     if (nepokryte.length) upozorneni.push(`${nepokryte.length} kontaktních plateb / čerpání kreditu od zapnutí EET je bez události EET – vyžaduje rozhodnutí (nic se nedoplnilo automaticky).`);
+    const konfigurace = popis(konfig);
+    if (cekaNaZapnuti) konfigurace.zapnuto = false; // pro zbytek adminu se chová jako vypnuté
+    if (zacatek) konfigurace.produkce_od = new Date(zacatek.zapnuto_od).toISOString();
     res.json({
-      konfigurace: popis(konfig), chyba_konfigurace: chyba, produkce_povolena: false,
+      konfigurace, ceka_na_zapnuti: cekaNaZapnuti, chyba_konfigurace: chyba, produkce_povolena: false,
       pocty: { ceka: pocty.ceka || 0, potvrzeno: pocty.potvrzeno || 0, chyba: pocty.chyba || 0, rozhodnuti: pocty.rozhodnuti || 0, neevidovano: pocty.neevidovano || 0 },
       neodeslane, posledni_pokus: posledniPokus, nepokryte, jine_prostredi: jine, provoz, fronta: f ? f.stav() : null,
       dohled: require('../lib/eetDohled').stavHlavniho(), upozorneni
@@ -144,6 +150,24 @@ router.post('/udalosti/:id/rozhodnuti', async (req, res) => {
     res.json({ ok: true, ...u });
   } catch (err) {
     res.status(500).json({ chyba: err.message });
+  }
+});
+
+// POST /api/eet/zapnout { potvrzeni: 'ZAPNOUT' } – majitelka zapne produkční evidenci sama.
+// Jen připravená konfigurace bez EET_PRODUKCE_OD a s běžící frontou. Počátek = teď, zapíše se
+// jednou a navždy (eet_provoz je neměnná); vypnout z adminu nejde (zákonná povinnost) – nouzově
+// jen odebráním EET_PROSTREDI na serveru (docs/nasazeni-eet.md).
+router.post('/zapnout', async (req, res) => {
+  if (String((req.body || {}).potvrzeni || '').trim() !== 'ZAPNOUT') return res.status(400).json({ chyba: 'Pro zapnutí napište ZAPNOUT.' });
+  const { konfig, chyba } = udalosti.stavKonfigurace();
+  if (chyba || !konfig) return res.status(409).json({ chyba: 'EET není na serveru připravené' + (chyba ? ': ' + chyba : ' (chybí nastavení na Renderu).') });
+  if (!fronta.hlavniFronta()) return res.status(409).json({ chyba: 'Fronta odesílání EET neběží – zapnutí by nic neodeslalo. Zkontrolujte server.' });
+  try {
+    const r = await udalosti.zapnoutProdukci(pool, konfig);
+    console.log(`EET: produkční evidence ${r.nove ? 'zapnuta z adminu' : 'už byla zapnutá'} od ${new Date(r.zapnuto_od).toISOString()}.`);
+    res.json({ ok: true, ...r });
+  } catch (err) {
+    res.status(err.status || 500).json({ chyba: err.message });
   }
 });
 

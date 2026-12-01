@@ -3118,8 +3118,16 @@ async function nacistEet() {
     const k = s.konfigurace || {};
     const prostredi = document.getElementById('eetProstredi');
     prostredi.style.display = '';
-    prostredi.innerHTML = eetZapnuto
-      ? '<strong>Prostředí:</strong> ' + (k.testovaci ? '🧪 Playground (TEST – POK neplatí jako evidence)' : escH(k.prostredi))
+    prostredi.innerHTML = s.ceka_na_zapnuti
+      ? '✅ <strong>EET je připravené, ale ještě NEZAPNUTÉ</strong> – zatím se nic neeviduje.'
+        + '<br>EIČ ' + escH(k.eic) + ' · evidenční jednotka ' + escH(k.id_provoz) + ' · pokladna ' + escH(k.id_pokl)
+        + ' · certifikát platí do ' + escH(new Date(k.cert_platny_do).toLocaleDateString('cs-CZ'))
+        + '<br>Nejdřív zkuste „🔌 Ověřit spojení“. Pak evidenci zapněte – od toho okamžiku se každá tržba u pultu odešle do EET.'
+        + ' <strong>Zapnutí je jednorázové a z administrace nejde vrátit.</strong>'
+        + '<div style="margin-top:10px"><button class="btn btn-primary" id="eetZapnoutBtn" onclick="zapnoutEet()">▶️ Zapnout evidenci EET</button></div>'
+      : eetZapnuto
+      ? (k.zapnuti_v_adminu && k.produkce_od ? '<strong>Evidence tržeb běží od ' + escH(new Date(k.produkce_od).toLocaleString('cs-CZ')) + '.</strong><br>' : '')
+        + '<strong>Prostředí:</strong> ' + (k.testovaci ? '🧪 Playground (TEST – POK neplatí jako evidence)' : escH(k.prostredi))
         + ' · EIČ ' + escH(k.eic) + ' · evidenční jednotka ' + escH(k.id_provoz) + ' · pokladna ' + escH(k.id_pokl)
         + ' · certifikát platí do ' + escH(new Date(k.cert_platny_do).toLocaleDateString('cs-CZ'))
         + (s.posledni_pokus ? '<br><strong>Poslední pokus:</strong> ' + escH(new Date(s.posledni_pokus.zahajeno).toLocaleString('cs-CZ')) + ' – ' + escH(s.posledni_pokus.vysledek || 'probíhá')
@@ -3216,6 +3224,22 @@ async function detailEet(id) {
       + '</tbody></table><div><strong>Pokryté řádky evidence:</strong> ' + (u.radky.length ? u.radky.map(r => r.platba_id ? 'platba #' + r.platba_id + ' (' + escH(r.platba_typ) + ' ' + kcEet(r.platba_castka) + ', ' + escH(r.zpusob) + ')' : 'kredit #' + r.kredit_pohyb_id + ' (' + escH(r.kredit_typ) + ' ' + kcEet(r.kredit_castka) + ')').join(', ') : '— (opravná událost)') + '</div></td>';
     radek.after(tr);
   } catch (e) { alert('Chyba spojení.'); }
+}
+async function zapnoutEet() {
+  const potvrzeni = prompt('Zapnout evidenci tržeb (EET)?\n\nOd této chvíle se každá tržba u pultu (hotovost, karta, QR, vrácení peněz) odešle do EET.'
+    + '\nZapnutí je jednorázové – z administrace ho NEJDE vrátit.\n\nPro potvrzení napište ZAPNOUT:');
+  if (potvrzeni == null) return;
+  if (potvrzeni.trim() !== 'ZAPNOUT') { alert('Nezapnuto – pro potvrzení je potřeba napsat přesně ZAPNOUT (velkými písmeny).'); return; }
+  const msg = document.getElementById('eetMsg'), btn = document.getElementById('eetZapnoutBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await adminFetch(API + '/eet/zapnout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ potvrzeni: 'ZAPNOUT' }) });
+    const d = await res.json().catch(() => ({}));
+    msg.innerHTML = res.ok
+      ? '<div class="success-msg">✅ Evidence tržeb je zapnutá od ' + escH(new Date(d.zapnuto_od).toLocaleString('cs-CZ')) + (d.nove ? '' : ' (už byla zapnutá dřív)') + '. Po prvním prodeji tu uvidíte potvrzení (POK).</div>'
+      : '<div class="error-msg">EET se nezapnulo: ' + escH(d.chyba || 'neznámá chyba') + '</div>';
+    nacistEet();
+  } catch (e) { msg.innerHTML = '<div class="error-msg">Chyba spojení se serverem – EET se možná nezapnulo. Obnovte stránku a zkontrolujte stav.</div>'; if (btn) btn.disabled = false; }
 }
 async function overitSpojeniEet() {
   const msg = document.getElementById('eetMsg'), btn = document.getElementById('eetOveritBtn');

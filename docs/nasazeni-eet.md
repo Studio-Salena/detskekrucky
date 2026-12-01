@@ -132,7 +132,7 @@ poslední možnost při poškození dat:
 |---|---|
 | `EET_PROSTREDI` | `produkce` |
 | `EET_PRODUKCE_POVOLENA` | `ano` (přesně; jiná hodnota = EET zůstane vypnuté) |
-| `EET_PRODUKCE_OD` | počátek evidence s časovou zónou, např. `2027-01-01T00:00:00+01:00` (nejdřív 1. 11. 2026); po prvním startu **neměnný** |
+| `EET_PRODUKCE_OD` | **nevyplňovat** = majitelka zapne evidenci sama tlačítkem v adminu (viz níže). Vyplněné = naplánovaný počátek s časovou zónou, např. `2027-01-01T00:00:00+01:00` (nejdřív 1. 11. 2026), tlačítko se pak nenabízí. Po prvním zápisu je počátek **neměnný** |
 | `EET_EIC`, `EET_ID_PROVOZ`, `EET_ID_POKL` | produkční identita |
 | `EET_CERT_PEM`, `EET_KLIC_PEM` (+ `EET_KLIC_HESLO`) | cesty k Secret Files |
 | `EET_DOHLED_EMAIL` | příjemci upozornění |
@@ -140,6 +140,15 @@ poslední možnost při poškození dat:
 
 Chybějící nebo nesprávná hodnota znamená, že EET zůstane vypnuté. Admin i dohled pak hlásí důvod
 (např. testovací certifikát, chybějící `ano`, jiný počátek než v databázi).
+
+### Zapnutí tlačítkem v adminu (bez `EET_PRODUKCE_OD`)
+Po nastavení proměnných a restartu ukáže Účetnictví → EET „✅ EET je připravené, ale ještě
+NEZAPNUTÉ“ s identitou a platností certifikátu. Do kliknutí se nic neeviduje, prodej funguje beze
+změny a „🔌 Ověřit spojení“ jde použít. **▶️ Zapnout evidenci EET** + napsat `ZAPNOUT` zapíše
+počátek = okamžik kliknutí do `eet_provoz` (neměnná tabulka, platí i po restartu, bez restartu
+serveru). Prodej rozpracovaný v okamžiku kliknutí se ještě neeviduje. Druhé kliknutí nic nemění.
+Vypnout z adminu nejde – nouzově jen odebráním `EET_PROSTREDI` (oddíl „Vypnutí“). Tlačítko se
+neukáže, když konfigurace neprošla (chyba je vidět v adminu) nebo neběží fronta odesílání.
 
 ### Kontrola po zapnutí
 1. Účetnictví → EET: prostředí `produkce`, EIČ, jednotka, pokladna, platnost certifikátu, počátek evidence.
