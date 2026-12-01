@@ -170,3 +170,56 @@ test('API proti PostgreSQL: období v českém čase, bez zrušených, admin och
     await admin.end();
   }
 });
+
+test('admin: nejprodávanější velikost podle kusů, shoda více velikostí, filtr kategorie', () => {
+  const vm = require('node:vm');
+  const html = cist('admin.html');
+  const vytahnout = nazev => {
+    const start = html.indexOf(`function ${nazev}(`);
+    assert.ok(start !== -1, nazev);
+    let h = 0;
+    for (let i = html.indexOf('{', start); i < html.length; i++) {
+      if (html[i] === '{') h++;
+      else if (html[i] === '}' && --h === 0) return html.slice(start, i + 1);
+    }
+  };
+  const prvky = {
+    odpKategorieVyber: { value: '*', selectedOptions: [{ textContent: 'Zimní boty' }] },
+    odpVelikosti: { innerHTML: '' },
+    odpTopVelikosti: { innerHTML: '', hidden: true }
+  };
+  const kontext = {
+    document: { getElementById: id => prvky[id] },
+    escH: s => String(s).replace(/</g, '&lt;'),
+    kc: n => n + ' Kč',
+    cisloCs: n => String(n),
+    odpData: {
+      velikosti: ['24', '25', '26', '27'],
+      radky: [
+        { kategorie: 'zimni', velikost: '24', kusy_eshop: 1, kusy_prodejna: 0, trzba: 900, vraceno: 0 },
+        { kategorie: 'zimni', velikost: '25', kusy_eshop: 2, kusy_prodejna: 3, trzba: 4000, vraceno: 0 },
+        { kategorie: 'sandalky', velikost: '26', kusy_eshop: 0, kusy_prodejna: 5, trzba: 3000, vraceno: 1 },
+        { kategorie: 'sandalky', velikost: '27', kusy_eshop: 0, kusy_prodejna: 2, trzba: 1000, vraceno: 0 }
+      ]
+    }
+  };
+  vm.createContext(kontext);
+  vm.runInContext(['secistOdprodej', 'tabulkaOdprodeje', 'vykreslitVelikostiOdprodeje'].map(vytahnout).join('\n'), kontext);
+
+  kontext.vykreslitVelikostiOdprodeje();
+  const top = prvky.odpTopVelikosti;
+  assert.equal(top.hidden, false);
+  assert.match(top.innerHTML, /Nejprodávanější velikosti</, 'shoda 25 a 26 (5 ks) = obě');
+  assert.match(top.innerHTML, /<div class="stat-value">25, 26<\/div>/);
+  assert.match(top.innerHTML, /5 ks každá · 38 % prodaných kusů · další v pořadí: 27 \(2 ks\), 24 \(1 ks\)/);
+
+  prvky.odpKategorieVyber.value = 'zimni';
+  kontext.vykreslitVelikostiOdprodeje();
+  assert.match(top.innerHTML, /Nejprodávanější velikost v kategorii Zimní boty/);
+  assert.match(top.innerHTML, /<div class="stat-value">25<\/div>/);
+  assert.match(top.innerHTML, /5 ks · 83 % prodaných kusů · další v pořadí: 24 \(1 ks\)/);
+
+  prvky.odpKategorieVyber.value = 'nic';
+  kontext.vykreslitVelikostiOdprodeje();
+  assert.equal(top.hidden, true);
+});

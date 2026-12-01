@@ -1055,6 +1055,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
               <select id="odpKategorieVyber" onchange="vykreslitVelikostiOdprodeje()"><option value="*">Všechny</option></select>
             </label>
           </div>
+          <div class="stat-card" id="odpTopVelikosti" hidden style="margin:0 0 14px"></div>
           <div id="odpVelikosti"><div class="loading">Načítám...</div></div>
         </div>
       </div>
@@ -8901,6 +8902,7 @@ async function loadOdprodej() {
     ['odpKategorie', 'odpVelikosti'].forEach(id => {
       document.getElementById(id).innerHTML = `<div class="empty">Odprodej se nepodařilo načíst: ${escH(e.message)}</div>`;
     });
+    document.getElementById('odpTopVelikosti').hidden = true;
     return;
   }
   // starší odpověď (rychlé přepínání období) nepřepíše novější
@@ -8976,6 +8978,21 @@ function vykreslitVelikostiOdprodeje() {
     .map(v => secistOdprodej(v, rr.filter(x => x.velikost === v)))
     .filter(r => r.prodejna + r.eshop + r.vraceno > 0);
   document.getElementById('odpVelikosti').innerHTML = tabulkaOdprodeje(radky, 'Velikost', 'Za toto období se v této kategorii nic neprodalo');
+
+  // nejprodávanější velikosti (podle prodaných kusů, při shodě vyšší tržba); řídí se výběrem kategorie
+  const poradi = radky.filter(r => r.prodejna + r.eshop > 0)
+    .sort((a, b) => (b.prodejna + b.eshop) - (a.prodejna + a.eshop) || b.trzba - a.trzba);
+  const el = document.getElementById('odpTopVelikosti');
+  if (!poradi.length) { el.hidden = true; return; }
+  const ksCelkem = poradi.reduce((a, r) => a + r.prodejna + r.eshop, 0);
+  const ks = r => r.prodejna + r.eshop;
+  const nej = poradi.filter(r => ks(r) === ks(poradi[0])); // shoda na prvním místě = víc velikostí
+  const dalsi = poradi.slice(nej.length, nej.length + 3);
+  el.innerHTML = `<div class="stat-label">👑 Nejprodávanější velikost${nej.length > 1 ? 'i' : ''}${kat === '*' ? '' : ' v kategorii ' + escH(document.getElementById('odpKategorieVyber').selectedOptions[0].textContent)}</div>
+    <div class="stat-value">${nej.map(r => escH(r.nazev)).join(', ')}</div>
+    <div class="stat-sub">${cisloCs(ks(nej[0]))} ks${nej.length > 1 ? ' každá' : ''} · ${Math.round(100 * ks(nej[0]) / ksCelkem)} % prodaných kusů`
+    + (dalsi.length ? ` · další v pořadí: ${dalsi.map(r => `${escH(r.nazev)} (${cisloCs(ks(r))} ks)`).join(', ')}` : '') + '</div>';
+  el.hidden = false;
 }
 
 // NÁVŠTĚVNOST (Reporty -> Návštěvnost, server routes/navstevnost.js)
