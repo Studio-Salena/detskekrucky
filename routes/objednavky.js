@@ -347,7 +347,7 @@ router.post('/', async (req, res) => {
     // Položky "u dodavatele" nemají reálnou sledovanou zásobu - projdou bez ohledu
     // na pocet_kusu a při expedici se ze skladu neodečítají (viz níže).
     let celkem = 0;
-    let zakladPromo = 0; // zboží, které není ve slevě - jen z něj se počítá slevový kód
+    let zakladPromo = 0; // zboží, ze kterého se počítá slevový kód (všechno, i zboží ve slevě)
     const dostupnostMap = new Map(); // "produkt_id_velikost" -> 'skladem' | 'dodavatel'
     const zmeny = []; // cena nebo dostupnost se liší od toho, co zákazník viděl v košíku
     const cenaMap = new Map(); // "produkt_id_velikost" -> aktuální cena z DB (autoritativní, klientovi se nevěří)
@@ -392,7 +392,7 @@ router.post('/', async (req, res) => {
       cenaMap.set(klic, cenaSkutecna);
       nazevMap.set(klic, radek.nazev);
       celkem += cenaSkutecna * p.pocet;
-      if (radek.cena_pred_slevou == null) zakladPromo += cenaSkutecna * p.pocet;
+      zakladPromo += cenaSkutecna * p.pocet;
     }
 
     if (zmeny.length) {

@@ -118,22 +118,15 @@ router.get('/', async (req, res) => {
 // ═══════════════════════════════
 
 // Mezisoučet a základ slevy z položek prodeje. Ceny jsou z pokladny (prodavačka
-// je může upravit), zboží ve slevě (produkty.cena_pred_slevou) se do základu
-// nepočítá - stejně jako v e-shopu.
+// je může upravit), základ = všechno zboží včetně zboží ve slevě - stejně jako v e-shopu.
 async function zakladProdeje(db, polozky) {
   let mezisoucet = 0;
-  const ids = [];
   for (const p of polozky) {
     const pocet = Number(p && p.pocet), cena = Number(p && p.cena);
     if (!Number.isFinite(pocet) || !Number.isFinite(cena) || pocet <= 0 || cena < 0) return null;
     mezisoucet += pocet * cena;
-    if (Number.isInteger(p.produkt_id)) ids.push(p.produkt_id);
   }
-  const veSleve = new Set(ids.length
-    ? (await db.query('SELECT id FROM produkty WHERE id = ANY($1::int[]) AND cena_pred_slevou IS NOT NULL', [ids])).rows.map(r => r.id)
-    : []);
-  const zaklad = polozky.reduce((s, p) => s + (veSleve.has(p.produkt_id) ? 0 : Number(p.pocet) * Number(p.cena)), 0);
-  return { mezisoucet, zaklad };
+  return { mezisoucet, zaklad: mezisoucet };
 }
 
 const popisProdejna = v => `kód ${v.kod} – ${v.procenta} %`;

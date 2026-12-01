@@ -6159,7 +6159,7 @@ function spocitatProdej() {
 
   let sleva = 0, popis = '';
   if (typ === 'kod') {
-    // Slevu z kódu spočítal server (bez zboží ve slevě); po změně košíku se musí ověřit znovu
+    // Slevu z kódu spočítal server; po změně košíku se musí ověřit znovu
     if (promoProdejna && promoProdejna.mezisoucet === mezisoucet) { sleva = promoProdejna.sleva; popis = promoProdejna.popis; }
   } else if (typ === 'procenta') {
     if (hodnota > 100) hodnota = 100;
@@ -9349,7 +9349,7 @@ function promoKarta(a, vypnutoNaServeru) {
     <div class="table-header"><h3>🏷️ ${escH(a.kod)} – ${escH(a.nazev)}</h3><span class="badge ${tridaStavu}">${textStavu}</span></div>
     <div class="promo-akce-telo">
       ${vypnutoNaServeru ? '<div class="error-msg">Všechny akce jsou vypnuté proměnnou PROMO_AKTIVNI=false na Renderu. Dokud ji nesmažete, kód nikde neprojde.</div>' : ''}
-      <p style="margin:0 0 12px;font-size:0.88rem">Sleva <strong>${Number(a.sleva_procenta)} %</strong> ze zboží (ne ze zboží ve slevě) · nákup od <strong>${promoKc(a.min_nakup)}</strong> · platí <strong>${promoDen(a.od_den)} – ${promoDen(a.do_den)}</strong> · ${escH(kde)}</p>
+      <p style="margin:0 0 12px;font-size:0.88rem">Sleva <strong>${Number(a.sleva_procenta)} %</strong> ze zboží (i ze zboží ve slevě) · nákup od <strong>${promoKc(a.min_nakup)}</strong> · platí <strong>${promoDen(a.od_den)} – ${promoDen(a.do_den)}</strong> · ${escH(kde)}</p>
       <div class="promo-pocet"><strong>${a.pouzito} / ${a.max_pouziti}</strong><span>použito · zbývá <b>${zbyva}</b> ${zbyva === 1 ? 'sleva' : zbyva >= 2 && zbyva <= 4 ? 'slevy' : 'slev'}</span></div>
       <div class="promo-lista ${lista}" role="progressbar" aria-valuemin="0" aria-valuemax="${a.max_pouziti}" aria-valuenow="${a.pouzito}" aria-label="Použité slevy"><span style="width:${procent}%"></span></div>
       <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:0">

@@ -79,18 +79,18 @@ test('PostgreSQL generálka KRUCKY2026: e-shop i pokladna od 30. 11. 2026, strop
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.equal(res.body.sleva, 120);
 
-    // 3) zboží ve slevě se nepočítá, nákup pod 500 Kč neprojde
-    res = await objednat([{ produkt_id: 2, velikost: 25, pocet: 1 }], 'KRUCKY2026');
-    assert.equal(res.statusCode, 400);
-    assert.match(res.body.chyba, /ve slevě/);
+    // 3) zboží ve slevě se počítá (od 1. 12. 2026), nákup pod 500 Kč neprojde
+    res = await zavolat(promoRouter, 'post', '/overit', { body: { kod: 'KRUCKY2026', polozky: [{ produkt_id: 2, velikost: '25', pocet: 1 }] } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.sleva, 80);
     res = await objednat([{ produkt_id: 3, velikost: 26, pocet: 1 }], 'KRUCKY2026');
     assert.equal(res.statusCode, 400);
     assert.match(res.body.chyba, /od 500 Kč/);
-    // kombinace: sleva jen z boty, bota ve slevě za plnou cenu
+    // kombinace: sleva z obou bot, i z té ve slevě
     res = await objednat([{ produkt_id: 1, velikost: 24, pocet: 1 }, { produkt_id: 2, velikost: 25, pocet: 1 }], 'KRUCKY2026');
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     const obj2 = (await pool.query('SELECT * FROM objednavky WHERE id = $1', [res.body.objednavka_id])).rows[0];
-    assert.equal(Number(obj2.promo_sleva), 120);
+    assert.equal(Number(obj2.promo_sleva), 200);
 
     // 4) pokladna: stejný kód, sleva spočítaná serverem
     res = await zavolat(prodejna, 'post', '/', { body: { klic: 'generalka-prodejna-1', platba: 'hotovost', hotovost_prijato: 2000, polozky: [{ produkt_id: 1, nazev: 'Zimní bota', velikost: '24', pocet: 1, cena: 1200 }], promo_kod: 'krucky2026' } });

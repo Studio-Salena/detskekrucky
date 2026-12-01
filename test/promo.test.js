@@ -1,6 +1,6 @@
 // Slevový kód akce (lib/promo.js) - KRUCKY2026 od stromečku: 10 % ze zboží,
 // nákup od 500 Kč, max. 50 uplatnění v e-shopu a prodejně dohromady, platnost
-// od 29. 11. 2026 do konce roku, nesčítá se se zbožím ve slevě.
+// od 29. 11. 2026 do konce roku, platí i na zboží ve slevě (od 1. 12. 2026).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const promo = require('../lib/promo');
@@ -39,7 +39,7 @@ test('pravidla akce: začátek, konec, strop, minimum, zboží ve slevě, kanál
   assert.match(ch({ pouzito: 50 }), /všech 50 zákazníků/);
   assert.equal(ch({ zaklad: 500 }), null, 'přesně 500 Kč stačí');
   assert.match(ch({ zaklad: 499 }), /od 500 Kč.*Chybí vám ještě 1 Kč/);
-  assert.match(ch({ zaklad: 0 }), /ve slevě/);
+  assert.match(ch({ zaklad: 0 }), /jen na nákup zboží/);
   assert.match(ch({}, null), /neexistuje/);
   assert.match(ch({ kanal: 'prodejna' }, { ...AKCE, prodejna: false }), /jen v e-shopu/);
   assert.match(ch({}, { ...AKCE, eshop: false }), /jen v prodejně/);
@@ -112,18 +112,18 @@ test('objednávka s kódem a dárkovým poukazem: poukaz platí, co zbude po sle
   assert.equal(chybaCastek(o, stav.objednavkyPolozky), null);
 });
 
-test('zboží ve slevě se do kódu nepočítá (ani do minima 500 Kč)', async () => {
+test('zboží ve slevě se do kódu počítá (i do minima 500 Kč)', async () => {
   const stav = stavSAkci();
-  // 600 Kč ve slevě + 500 Kč běžné → sleva jen z 500 Kč
+  // 600 Kč ve slevě + 500 Kč běžné → sleva z celých 1 100 Kč
   let res = await objednat(stav, pozadavek({ polozky: [{ produkt_id: 3, velikost: 26, pocet: 1 }, { produkt_id: 1, velikost: 24, pocet: 1 }] }));
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-  assert.equal(res.body.promo_sleva, 50);
-  assert.equal(res.body.celkem, 1050);
-  // jen zboží ve slevě → kód neprojde, objednávka nevznikne
+  assert.equal(res.body.promo_sleva, 110);
+  assert.equal(res.body.celkem, 990);
+  // jen zboží ve slevě (1 200 Kč) → kód projde
   res = await objednat(stav, pozadavek({ polozky: [{ produkt_id: 3, velikost: 26, pocet: 2 }] }));
-  assert.equal(res.statusCode, 400);
-  assert.match(res.body.chyba, /ve slevě/);
-  assert.equal(stav.objednavky.length, 1);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.equal(res.body.promo_sleva, 120);
+  assert.equal(stav.objednavky.length, 2);
 });
 
 test('nákup pod 500 Kč: kód neprojde a objednávka nevznikne (sklad se nesníží)', async () => {
@@ -267,8 +267,8 @@ test('pokladna: prodej s kódem - slevu spočítá server, zapíše se do spole�
   } }, res);
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
   assert.equal(res.body.mezisoucet, 1000);
-  assert.equal(res.body.sleva, 70, 'jen ze zboží, které není ve slevě');
-  assert.equal(res.body.celkem, 930);
+  assert.equal(res.body.sleva, 100, 'i ze zboží ve slevě');
+  assert.equal(res.body.celkem, 900);
   assert.equal(res.body.sleva_popis, 'kód KRUCKY2026 – 10 %');
   assert.deepEqual(stav.promoPouziti.map(p => p.kanal), ['eshop', 'prodejna']);
 });

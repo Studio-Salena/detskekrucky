@@ -19,7 +19,7 @@ async function initPromo() {
 }
 pripravit(initPromo());
 
-// Základ slevy z košíku: ceny z databáze (klientovi se nevěří), bez zboží ve slevě
+// Základ slevy z košíku: ceny z databáze (klientovi se nevěří), včetně zboží ve slevě
 async function zakladZKosiku(db, polozky) {
   const pocty = new Map();
   for (const p of polozky) {
@@ -28,9 +28,7 @@ async function zakladZKosiku(db, polozky) {
   }
   const r = await db.query('SELECT id, cena, cena_pred_slevou FROM produkty WHERE id = ANY($1::int[])', [[...pocty.keys()]]);
   let zaklad = 0;
-  for (const radek of r.rows) {
-    if (radek.cena_pred_slevou == null) zaklad += Number(radek.cena) * pocty.get(radek.id);
-  }
+  for (const radek of r.rows) zaklad += Number(radek.cena) * pocty.get(radek.id);
   return zaklad;
 }
 
