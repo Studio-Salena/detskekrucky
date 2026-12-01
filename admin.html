@@ -570,6 +570,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <div class="nav-sub">
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'trzby')"><span class="nav-text">Tržby</span></button>
           <button type="button" class="nav-item" onclick="showPage('prodejna',this,'prehledy')"><span class="nav-text">Prodeje</span></button>
+          <button type="button" class="nav-item" onclick="showPage('reporty',this,'odprodej')"><span class="nav-text">Odprodej</span></button>
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'poukazy')"><span class="nav-text">Poukazy</span></button>
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'navstevnost')"><span class="nav-text">Návštěvnost</span></button>
           <button type="button" class="nav-item" onclick="showPage('ucetnictvi',this)"><span class="nav-text">Účetnictví</span></button>
@@ -1000,6 +1001,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
       <div class="pohledy" role="tablist" aria-label="Reporty">
         <button type="button" role="tab" data-cil="trzby" onclick="prepnoutPohled('reporty','trzby')">Tržby</button>
         <button type="button" role="tab" onclick="showPage('prodejna',null,'prehledy')">Prodeje</button>
+        <button type="button" role="tab" data-cil="odprodej" onclick="prepnoutPohled('reporty','odprodej')">Odprodej</button>
         <button type="button" role="tab" data-cil="poukazy" onclick="prepnoutPohled('reporty','poukazy')">Poukazy</button>
         <button type="button" role="tab" data-cil="navstevnost" onclick="prepnoutPohled('reporty','navstevnost')">Návštěvnost</button>
         <button type="button" role="tab" onclick="showPage('ucetnictvi')">Účetnictví</button>
@@ -1020,6 +1022,40 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <div class="table-wrap">
           <div class="table-header"><h3>📅 Tržby po měsících – e-shop a prodejna</h3></div>
           <div id="reportTrzbyTabulka"><div class="loading">Načítám...</div></div>
+        </div>
+      </div>
+
+      <div data-pohled="odprodej">
+        <p class="report-pozn">Prodané zboží z e-shopu (bez zrušených objednávek) a z pokladny. Nákup = jedna objednávka nebo účtenka se zbožím, prodej dárkového poukazu se nepočítá. Hodnota = cena zboží po slevě, bez dopravy; zaplacení poukazem nebo výměnou hodnotu nemění. Vrácené zboží je zvlášť podle data vratky.</p>
+        <div class="filter-pills" id="odpObdobi" role="group" aria-label="Období" style="align-items:center">
+          <button type="button" class="pill" data-obdobi="30" onclick="nastavitObdobiOdprodeje('30')">30 dní</button>
+          <button type="button" class="pill active" data-obdobi="mesic" onclick="nastavitObdobiOdprodeje('mesic')">Tento měsíc</button>
+          <button type="button" class="pill" data-obdobi="minuly" onclick="nastavitObdobiOdprodeje('minuly')">Minulý měsíc</button>
+          <button type="button" class="pill" data-obdobi="rok" onclick="nastavitObdobiOdprodeje('rok')">12 měsíců</button>
+          <span style="display:inline-flex;gap:6px;align-items:center;margin-left:8px">
+            <label for="odpOd">od</label><input type="date" id="odpOd" onchange="nastavitObdobiOdprodeje('vlastni')">
+            <label for="odpDo">do</label><input type="date" id="odpDo" onchange="nastavitObdobiOdprodeje('vlastni')">
+          </span>
+        </div>
+        <div class="stats-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+          <div class="stat-card"><div class="stat-label">Nákupy</div><div class="stat-value" id="odpNakupy">...</div><div class="stat-sub" id="odpNakupySub"></div></div>
+          <div class="stat-card"><div class="stat-label">Prodáno kusů</div><div class="stat-value" id="odpKusy">...</div><div class="stat-sub" id="odpKusySub"></div></div>
+          <div class="stat-card"><div class="stat-label">Průměrný nákup – kusy</div><div class="stat-value" id="odpPrumerKusu">...</div><div class="stat-sub" id="odpPrumerKusuSub"></div></div>
+          <div class="stat-card"><div class="stat-label">Průměrný nákup – hodnota</div><div class="stat-value" id="odpPrumerHodnota">...</div><div class="stat-sub" id="odpPrumerHodnotaSub"></div></div>
+        </div>
+        <p class="report-pozn" id="odpRozlozeni"></p>
+        <div class="table-wrap">
+          <div class="table-header"><h3>🗂️ Odprodej podle kategorií</h3></div>
+          <div id="odpKategorie"><div class="loading">Načítám...</div></div>
+        </div>
+        <div class="table-wrap">
+          <div class="table-header" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <h3>👣 Odprodej podle velikostí</h3>
+            <label style="display:inline-flex;gap:6px;align-items:center">Kategorie
+              <select id="odpKategorieVyber" onchange="vykreslitVelikostiOdprodeje()"><option value="*">Všechny</option></select>
+            </label>
+          </div>
+          <div id="odpVelikosti"><div class="loading">Načítám...</div></div>
         </div>
       </div>
 
@@ -8723,6 +8759,7 @@ function poslednichMesicu(n) {
 
 async function loadReporty() {
   loadNavstevnost();
+  loadOdprodej();
   try {
     const [obj, prodejna, celySklad, poukazyPouziti, poukazy] = await Promise.all([
       adminFetch(API+'/objednavky').then(r=>r.json()).catch(()=>[]),
@@ -8804,6 +8841,117 @@ async function loadReporty() {
         ${radkyP.map(k => `<tr><td>${nazevMesice(k)}</td><td style="text-align:right">${pm[k].vydanoPocet}</td><td style="text-align:right">${kc(pm[k].vydano)}</td><td style="text-align:right">${kc(pm[k].uplatneno)}</td></tr>`).join('')}
         </tbody></table>`;
   } catch(e) { console.error(e); }
+}
+
+// ODPRODEJ (Reporty -> Odprodej, server routes/reporty.js + lib/reportOdprodeje.js)
+let odpObdobi = 'mesic';
+let odpPozadavek = 0;
+let odpData = null;
+function nastavitObdobiOdprodeje(obdobi) {
+  if (obdobi === 'vlastni') {
+    const od = document.getElementById('odpOd').value, doDne = document.getElementById('odpDo').value;
+    if (!od || !doDne) return;
+  }
+  odpObdobi = obdobi;
+  document.querySelectorAll('#odpObdobi .pill').forEach(p => p.classList.toggle('active', p.dataset.obdobi === obdobi));
+  loadOdprodej();
+}
+async function loadOdprodej() {
+  let od, doDne;
+  if (odpObdobi === 'vlastni') {
+    od = document.getElementById('odpOd').value;
+    doDne = document.getElementById('odpDo').value;
+  } else {
+    [od, doDne] = rozsahNavstevnosti(odpObdobi);
+    document.getElementById('odpOd').value = od;
+    document.getElementById('odpDo').value = doDne;
+  }
+  const cislo_pozadavku = ++odpPozadavek;
+  let data;
+  try {
+    const res = await adminFetch(`${API}/reporty/odprodej?od=${encodeURIComponent(od)}&do=${encodeURIComponent(doDne)}`);
+    data = await res.json();
+    if (!res.ok) throw new Error(data.chyba || 'Chyba serveru');
+  } catch (e) {
+    if (cislo_pozadavku !== odpPozadavek) return;
+    ['odpKategorie', 'odpVelikosti'].forEach(id => {
+      document.getElementById(id).innerHTML = `<div class="empty">Odprodej se nepodařilo načíst: ${escH(e.message)}</div>`;
+    });
+    return;
+  }
+  // starší odpověď (rychlé přepínání období) nepřepíše novější
+  if (cislo_pozadavku !== odpPozadavek) return;
+  odpData = data;
+
+  const s = data.souhrn;
+  const f = iso => new Date(iso + 'T00:00:00').toLocaleDateString('cs-CZ');
+  const ks = n => n == null ? '—' : Number(n).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }) + ' ks';
+  const castka = n => n == null ? '—' : kc(n);
+  const rozpad = fn => `prodejna ${fn(s.prodejna)} · e-shop ${fn(s.eshop)}`;
+  document.getElementById('odpNakupy').textContent = cisloCs(s.nakupy);
+  document.getElementById('odpNakupySub').textContent = `${f(data.od)} – ${f(data.do)} · ${rozpad(k => cisloCs(k.nakupy))}`;
+  document.getElementById('odpKusy').textContent = cisloCs(s.kusy);
+  document.getElementById('odpKusySub').textContent = `za ${kc(s.hodnota)}`
+    + (s.vraceno.kusy ? ` · vráceno ${cisloCs(s.vraceno.kusy)} ks (${kc(s.vraceno.hodnota)})` : '');
+  document.getElementById('odpPrumerKusu').textContent = ks(s.prumer_kusu);
+  document.getElementById('odpPrumerKusuSub').textContent = rozpad(k => ks(k.prumer_kusu));
+  document.getElementById('odpPrumerHodnota').textContent = castka(s.prumer_hodnota);
+  document.getElementById('odpPrumerHodnotaSub').textContent = rozpad(k => castka(k.prumer_hodnota));
+  const r = s.rozlozeni;
+  const pct = n => ` (${Math.round(100 * n / s.nakupy)} %)`;
+  document.getElementById('odpRozlozeni').textContent = s.nakupy
+    ? `Nákupy podle počtu kusů: 1 kus ${cisloCs(r.jeden)}${pct(r.jeden)} · 2 kusy ${cisloCs(r.dva)}${pct(r.dva)} · 3 a více ${cisloCs(r.tri_a_vic)}${pct(r.tri_a_vic)}`
+    : '';
+
+  const souhrnKat = data.kategorie
+    .map(k => secistOdprodej(k.nazev, data.radky.filter(x => x.kategorie === k.klic)))
+    .filter(k => k.prodejna + k.eshop + k.vraceno > 0)
+    .sort((a, b) => (b.prodejna + b.eshop) - (a.prodejna + a.eshop) || b.trzba - a.trzba);
+  document.getElementById('odpKategorie').innerHTML = tabulkaOdprodeje(souhrnKat, 'Kategorie', 'Za toto období se nic neprodalo');
+
+  const vyber = document.getElementById('odpKategorieVyber');
+  const puvodni = vyber.value;
+  vyber.innerHTML = '<option value="*">Všechny</option>'
+    + data.kategorie.map(k => `<option value="${escH(k.klic).replace(/"/g, '&quot;')}">${escH(k.nazev)}</option>`).join('');
+  vyber.value = data.kategorie.some(k => k.klic === puvodni) ? puvodni : '*';
+  vykreslitVelikostiOdprodeje();
+}
+function secistOdprodej(nazev, radky) {
+  return {
+    nazev,
+    prodejna: radky.reduce((a, x) => a + x.kusy_prodejna, 0),
+    eshop: radky.reduce((a, x) => a + x.kusy_eshop, 0),
+    trzba: radky.reduce((a, x) => a + x.trzba, 0),
+    vraceno: radky.reduce((a, x) => a + x.vraceno, 0)
+  };
+}
+function tabulkaOdprodeje(radky, prvni, prazdne) {
+  if (!radky.length) return `<div class="empty">${prazdne}</div>`;
+  const celkem = secistOdprodej('Celkem', radky);
+  const kusyCelkem = celkem.prodejna + celkem.eshop || 1;
+  const maxKusu = Math.max(...radky.map(r => r.prodejna + r.eshop), 1);
+  const vpravo = ' style="text-align:right"';
+  const sloupce = r => {
+    const ks = r.prodejna + r.eshop;
+    return `<td${vpravo}>${cisloCs(r.prodejna)}</td><td${vpravo}>${cisloCs(r.eshop)}</td><td${vpravo}><strong>${cisloCs(ks)}</strong></td>`
+      + `<td${vpravo}>${Math.round(100 * ks / kusyCelkem)} %</td><td${vpravo}>${kc(Math.round(r.trzba))}</td><td${vpravo}>${r.vraceno ? cisloCs(r.vraceno) : '–'}</td>`;
+  };
+  return `<table><thead><tr><th>${prvni}</th><th${vpravo}>Prodejna (ks)</th><th${vpravo}>E-shop (ks)</th><th${vpravo}>Celkem (ks)</th><th${vpravo}>Podíl</th><th${vpravo}>Tržba po slevách</th><th${vpravo}>Vráceno (ks)</th></tr></thead><tbody>
+    ${radky.map(r => {
+      const sirka = Math.round(100 * (r.prodejna + r.eshop) / maxKusu);
+      return `<tr><td><div>${escH(r.nazev)}</div><div style="height:4px;margin-top:4px;background:var(--brown-svetla);border-radius:2px;width:${sirka}%"></div></td>${sloupce(r)}</tr>`;
+    }).join('')}
+    <tr><td><strong>Celkem</strong></td>${sloupce(celkem)}</tr>
+    </tbody></table>`;
+}
+function vykreslitVelikostiOdprodeje() {
+  if (!odpData) return;
+  const kat = document.getElementById('odpKategorieVyber').value;
+  const rr = odpData.radky.filter(x => x.velikost && (kat === '*' || x.kategorie === kat));
+  const radky = odpData.velikosti
+    .map(v => secistOdprodej(v, rr.filter(x => x.velikost === v)))
+    .filter(r => r.prodejna + r.eshop + r.vraceno > 0);
+  document.getElementById('odpVelikosti').innerHTML = tabulkaOdprodeje(radky, 'Velikost', 'Za toto období se v této kategorii nic neprodalo');
 }
 
 // NÁVŠTĚVNOST (Reporty -> Návštěvnost, server routes/navstevnost.js)
