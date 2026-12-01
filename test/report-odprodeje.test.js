@@ -186,7 +186,8 @@ test('admin: nejprodávanější velikost podle kusů, shoda více velikostí, f
   const prvky = {
     odpKategorieVyber: { value: '*', selectedOptions: [{ textContent: 'Zimní boty' }] },
     odpVelikosti: { innerHTML: '' },
-    odpTopVelikosti: { innerHTML: '', hidden: true }
+    odpTopVelikosti: { innerHTML: '', hidden: true },
+    odpTopKategorie: { innerHTML: '' }
   };
   const kontext = {
     document: { getElementById: id => prvky[id] },
@@ -194,6 +195,7 @@ test('admin: nejprodávanější velikost podle kusů, shoda více velikostí, f
     kc: n => n + ' Kč',
     cisloCs: n => String(n),
     odpData: {
+      kategorie: [{ klic: 'zimni', nazev: 'Zimní boty' }, { klic: 'sandalky', nazev: 'Sandálky' }, { klic: '__ostatni__', nazev: 'Ostatní' }],
       velikosti: ['24', '25', '26', '27'],
       radky: [
         { kategorie: 'zimni', velikost: '24', kusy_eshop: 1, kusy_prodejna: 0, trzba: 900, vraceno: 0 },
@@ -204,7 +206,7 @@ test('admin: nejprodávanější velikost podle kusů, shoda více velikostí, f
     }
   };
   vm.createContext(kontext);
-  vm.runInContext(['secistOdprodej', 'tabulkaOdprodeje', 'vykreslitVelikostiOdprodeje'].map(vytahnout).join('\n'), kontext);
+  vm.runInContext(['secistOdprodej', 'tabulkaOdprodeje', 'poradiVelikostiOdprodeje', 'vykreslitVelikostiOdprodeje', 'vykreslitTopVelikostiKategorii'].map(vytahnout).join('\n'), kontext);
 
   kontext.vykreslitVelikostiOdprodeje();
   const top = prvky.odpTopVelikosti;
@@ -222,4 +224,12 @@ test('admin: nejprodávanější velikost podle kusů, shoda více velikostí, f
   prvky.odpKategorieVyber.value = 'nic';
   kontext.vykreslitVelikostiOdprodeje();
   assert.equal(top.hidden, true);
+
+  // tabulka po kategoriích: nezávisí na výběru, řazení podle prodaných kusů, kategorie bez velikostí vynechaná
+  kontext.vykreslitTopVelikostiKategorii();
+  const t = prvky.odpTopKategorie.innerHTML;
+  assert.ok(t.indexOf('Sandálky') < t.indexOf('Zimní boty'), 'sandálky 7 ks před zimními 6 ks');
+  assert.match(t, /Sandálky<\/td>\s*<td><strong>26<\/strong> \(5 ks · 71 %\)<\/td>\s*<td>27 \(2 ks\)<\/td>\s*<td[^>]*>7 ks/);
+  assert.match(t, /Zimní boty<\/td>\s*<td><strong>25<\/strong> \(5 ks · 83 %\)<\/td>\s*<td>24 \(1 ks\)<\/td>/);
+  assert.ok(!t.includes('Ostatní'));
 });
