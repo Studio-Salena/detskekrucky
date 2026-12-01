@@ -37,6 +37,10 @@ test('stránky a boty: jen známé stránky webu, jinak "jina"; slug boty ověř
   assert.equal(normalizovatStranku('/index.html'), '/');
   assert.equal(normalizovatStranku('/eshop'), '/eshop.html');
   assert.equal(normalizovatStranku('/Eshop.html'), '/eshop.html');
+  // stránka z QR kódu u stromečku - všechny podoby adresy jako jeden řádek
+  assert.equal(normalizovatStranku('/stromecek/'), '/stromecek/');
+  assert.equal(normalizovatStranku('/stromecek'), '/stromecek/');
+  assert.equal(normalizovatStranku('/stromecek/index.html'), '/stromecek/');
   assert.equal(normalizovatStranku('/reklamacni-rad.html'), '/reklamacni-rad.html');
   assert.equal(normalizovatStranku('/admin.html'), 'jina');
   assert.equal(normalizovatStranku(PAYLOAD), 'jina');
@@ -153,7 +157,7 @@ test('admin: přehled vykreslí čísla, konverzi, graf s nulovými dny a escapo
     API: 'https://api',
     MESICE_KRATCE: ['Led', 'Úno', 'Bře', 'Dub', 'Kvě', 'Čer', 'Čvc', 'Srp', 'Zář', 'Říj', 'Lis', 'Pro'],
     document: {
-      getElementById: id => (prvky[id] = prvky[id] || { innerHTML: '', textContent: '' }),
+      getElementById: id => (prvky[id] = prvky[id] || { innerHTML: '', textContent: '', style: {} }),
       querySelectorAll: () => []
     },
     adminFetch: async url => {
@@ -168,7 +172,7 @@ test('admin: přehled vykreslí čísla, konverzi, graf s nulovými dny a escapo
   sandbox.odpoved = {
     souhrn: { zobrazeni: 1500, zobrazeni_bot: 40, navstevnici: 600, navstevnici_eshop: 200, objednavky: 5 },
     dny: [{ den: doDne, zobrazeni: 1500, navstevnici: 600 }],
-    stranky: [{ stranka: '/', nazev: 'Úvodní stránka', zobrazeni: 900, navstevnici: 500 }],
+    stranky: [{ stranka: '/', nazev: 'Úvodní stránka', zobrazeni: 900, navstevnici: 500 }, { stranka: '/stromecek/', nazev: 'Stromeček', zobrazeni: 1200, navstevnici: 1100 }],
     produkty: [{ produkt: 'froddo', znacka: 'Froddo', nazev: PAYLOAD, zobrazeni: 30, navstevnici: 20 }, { produkt: 'stara-bota', znacka: null, nazev: null, zobrazeni: 10, navstevnici: 5 }],
     zdroje: [{ zdroj: 'Přímo', navstevnici: 300 }, { zdroj: PAYLOAD, navstevnici: 1 }],
     zarizeni: [{ zarizeni: 'mobil', navstevnici: 450 }, { zarizeni: 'pocitac', navstevnici: 150 }]
@@ -187,6 +191,10 @@ test('admin: přehled vykreslí čísla, konverzi, graf s nulovými dny a escapo
   assert.ok(!prvky.navZdroje.innerHTML.includes(PAYLOAD));
   assert.match(prvky.navZdroje.innerHTML, /Přímo \(záložka/);
   assert.match(prvky.navZarizeni.innerHTML, /📱 Mobil[\s\S]*75 %/);
+  // stromeček z QR kódu zvlášť nahoře
+  assert.equal(prvky.navStromecek.style.display, '');
+  assert.equal(prvky.navStromecekLide.textContent, `${cisloCs(1100)} lidí`);
+  assert.ok(prvky.navStromecekSub.textContent.startsWith(`${cisloCs(1200)}× otevřeno`));
 });
 
 test('API proti PostgreSQL: záznam bez IP, roboti a spam pryč, přehled za období, admin ochrana', { skip: preskocit }, async () => {

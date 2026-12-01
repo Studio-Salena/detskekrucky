@@ -1093,6 +1093,11 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
           <div class="stat-card"><div class="stat-label">Zobrazení bot</div><div class="stat-value" id="navStatBoty">...</div><div class="stat-sub">otevřené detaily v e-shopu</div></div>
           <div class="stat-card"><div class="stat-label">Objednávky z e-shopu</div><div class="stat-value" id="navStatObjednavky">...</div><div class="stat-sub" id="navStatKonverze"></div></div>
         </div>
+        <div class="stat-card" id="navStromecek" style="display:none;margin-bottom:16px">
+          <div class="stat-label">🎄 Stromeček – načtený QR kód na náměstí</div>
+          <div class="stat-value" id="navStromecekLide">0</div>
+          <div class="stat-sub" id="navStromecekSub"></div>
+        </div>
         <div class="chart-wrap no-print">
           <div class="chart-title" id="navGrafNadpis">📈 Návštěvníci po dnech</div>
           <div class="bar-chart" id="navGraf"><div class="loading">Načítám...</div></div>
@@ -9109,6 +9114,13 @@ async function loadNavstevnost() {
     { nazev: 'Zobrazení', hodnota: r => cisloCs(r.zobrazeni) },
     { nazev: 'Návštěvníci', hodnota: r => cisloCs(r.navstevnici) }
   ], 'Zatím nikdo neotevřel detail boty');
+  // Stromeček: lidé = unikátní za den (kdo QR načte dvakrát za den, počítá se jednou)
+  const strom = data.stranky.find(r => r.stranka === '/stromecek/');
+  document.getElementById('navStromecek').style.display = strom ? '' : 'none';
+  if (strom) {
+    document.getElementById('navStromecekLide').textContent = `${cisloCs(strom.navstevnici)} lidí`;
+    document.getElementById('navStromecekSub').textContent = `${cisloCs(strom.zobrazeni)}× otevřeno · ${f(od)} – ${f(doDne)}`;
+  }
   document.getElementById('navStranky').innerHTML = tabulkaNavstevnosti(data.stranky, [
     { nazev: 'Stránka', hodnota: r => escH(r.nazev) },
     { nazev: 'Zobrazení', hodnota: r => cisloCs(r.zobrazeni) },
