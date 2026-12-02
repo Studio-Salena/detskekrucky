@@ -173,7 +173,10 @@ router.get('/volne', async (req, res) => {
     const r = await pool.query(`SELECT p.*,
         p.castka - COALESCE((SELECT SUM(s.castka) FROM platby s WHERE s.opravuje_id = p.id AND s.typ = 'storno_prijmu'), 0)
                  - COALESCE((SELECT SUM(pr.castka) FROM platby_prirazeni pr WHERE pr.platba_id = p.id
-                     AND NOT EXISTS (SELECT 1 FROM platby_prirazeni_storna st WHERE st.prirazeni_id = pr.id)), 0) AS volno
+                     AND NOT EXISTS (SELECT 1 FROM platby_prirazeni_storna st WHERE st.prirazeni_id = pr.id)), 0) AS volno,
+        -- platba u pultu odeslaná do EET jde přiřadit jen podle účelu z přijetí (overitUcelVolnePlatby)
+        CASE WHEN p.kontaktni AND EXISTS (SELECT 1 FROM eet_udalosti u WHERE u.volna_platba_id = p.id)
+          THEN CASE WHEN COALESCE(p.urceno_k_cerpani, 0) > 0 THEN 'poukaz' ELSE 'zbozi' END END AS ucel_eet
       FROM platby p WHERE p.zdroj_typ = 'volna' AND p.typ = 'prijem' ORDER BY p.prijato_at DESC LIMIT 500`);
     res.json(r.rows.map(x => ({ ...x, volno: kc(x.volno) })));
   } catch (err) {

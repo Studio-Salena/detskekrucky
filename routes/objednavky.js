@@ -1083,6 +1083,7 @@ router.post('/:id/platby', vyzadovatAdmina, (req, res) => { const od = new Date(
       const { platba, volno } = await evidence.volnaCastPlatby(client, data.platba_id);
       if (!platba || platba.zdroj_typ !== 'volna' || platba.typ !== 'prijem') throw new evidence.ChybaEvidence(400, 'Přiřadit jde jen volnou platbu (bez dokladu).');
       if (castka > volno) throw new evidence.ChybaEvidence(400, `Z platby zbývá k přiřazení jen ${volno} Kč.`);
+      await evidence.overitUcelVolnePlatby(client, platba, 'zbozi');
       zapis = (await client.query('INSERT INTO platby_prirazeni (klic, platba_id, objednavka_id, castka) VALUES ($1,$2,$3,$4) RETURNING *',
         ['prirazeni:' + b.klic, platba.id, id, castka])).rows[0];
     } else {

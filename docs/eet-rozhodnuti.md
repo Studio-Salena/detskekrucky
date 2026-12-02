@@ -21,8 +21,11 @@ Dárkový poukaz i plastová karta na peněžní částku = platba v omezené s�
   do `cerp_zuct` jde jen kredit se zaplaceným základem (`kredit_casti.eet_pravidlo = 'cerp_zuct'`).
 - Čerpání v e-shopu se neeviduje (není kontaktní).
 - Bod 4 (volná platba): účel se zadává při přijetí a určuje `urceno_cerp_zuct`; pozdější přiřazení
-  zprávy neopravuje. Otevřené: volná platba přijatá „za zboží“ a přiřazená poukazu (nebo naopak) má
-  pak rozdělení neodpovídající skutečnosti – zvážit zákaz takové změny účelu u kontaktních plateb.
+  zprávy neopravuje. Proto platbu u pultu, ke které už vznikla událost EET, **jde přiřadit jen
+  v souladu s účelem z přijetí** (rozhodnutí 2. 12. 2026): „za zboží“ jen objednávce, „na poukaz“
+  jen poukazu, jinak 409 (`overitUcelVolnePlatby` v `lib/evidencePlateb.js`). Chybně zadaný účel
+  se řeší mimo přiřazení (vrácení / storno platby a nové zapsání). Převody a platby bez události
+  EET (zapsané s vypnutým EET) se nehlídají.
 - Už vzniklé události (podle pravidla z 25. 11.) se nepřepisují ani zpětně neopravují; produkce
   ke dni změny nic neevidovala.
 - Ověřeno: `test/eet-postgres.test.js` (A2–A17, C2) a skutečně odesláno na Playground

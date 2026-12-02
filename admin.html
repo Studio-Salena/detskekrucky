@@ -3032,9 +3032,10 @@ async function nacistPlatbyADobirky() {
   } catch (e) { msg.innerHTML = '<div class="error-msg">Platby nejde načíst (chyba spojení).</div>'; }
 }
 const kcFmt = n => Number(n).toLocaleString('cs-CZ') + ' Kč';
-function moznostiPrirazeni(volno) {
-  const o = dataKUhrade.objednavky.map(x => `<option value="o:${x.id}" data-max="${Math.min(volno, x.zbyva)}">Objednávka ${escH(x.cislo || '#' + x.id)} – ${escH(x.obj_jmeno || '')} – zbývá ${kcFmt(x.zbyva)}</option>`);
-  const p = dataKUhrade.poukazy.filter(x => Number(x.hodnota) <= volno).map(x => `<option value="p:${x.id}" data-max="${Number(x.hodnota)}">Poukaz ${escH(x.kod)} – ${kcFmt(x.hodnota)}${x.kupujici_jmeno ? ' – ' + escH(x.kupujici_jmeno) : ''}</option>`);
+function moznostiPrirazeni(volno, ucelEet) {
+  // platba u pultu odeslaná do EET: jen podle účelu z přijetí (server jiné přiřazení odmítne)
+  const o = ucelEet === 'poukaz' ? [] : dataKUhrade.objednavky.map(x => `<option value="o:${x.id}" data-max="${Math.min(volno, x.zbyva)}">Objednávka ${escH(x.cislo || '#' + x.id)} – ${escH(x.obj_jmeno || '')} – zbývá ${kcFmt(x.zbyva)}</option>`);
+  const p = ucelEet === 'zbozi' ? [] : dataKUhrade.poukazy.filter(x => Number(x.hodnota) <= volno).map(x => `<option value="p:${x.id}" data-max="${Number(x.hodnota)}">Poukaz ${escH(x.kod)} – ${kcFmt(x.hodnota)}${x.kupujici_jmeno ? ' – ' + escH(x.kupujici_jmeno) : ''}</option>`);
   return '<option value="">— vyberte, k čemu platba patří —</option>' + o.concat(p).join('');
 }
 function vykreslitVolnePlatby(seznam) {
@@ -3042,8 +3043,8 @@ function vykreslitVolnePlatby(seznam) {
   const sVolnem = seznam.filter(p => p.volno > 0);
   if (!seznam.length) { el.innerHTML = '<div class="empty">Žádné volné platby</div>'; return; }
   el.innerHTML = `<table><thead><tr><th>Přijato</th><th>Způsob</th><th>Částka</th><th>Volné</th><th>Poznámka</th><th>Přiřadit</th></tr></thead><tbody>${seznam.map(p => `<tr>
-    <td>${new Date(p.prijato_at).toLocaleDateString('cs-CZ')}</td><td>${escH(ZPUSOBY_PLATBY_POPIS[p.zpusob] || p.zpusob)}</td><td>${kcFmt(p.castka)}</td><td><strong>${kcFmt(p.volno)}</strong></td><td>${escH(p.poznamka || '')}</td>
-    <td>${p.volno > 0 ? `<select id="vpCil${p.id}" onchange="vyplnitCastkuPrirazeni(${p.id})" style="max-width:280px">${moznostiPrirazeni(p.volno)}</select>
+    <td>${new Date(p.prijato_at).toLocaleDateString('cs-CZ')}</td><td>${escH(ZPUSOBY_PLATBY_POPIS[p.zpusob] || p.zpusob)}</td><td>${kcFmt(p.castka)}</td><td><strong>${kcFmt(p.volno)}</strong></td><td>${escH(p.poznamka || '')}${p.ucel_eet ? `<div class="polozka">EET: ${p.ucel_eet === 'poukaz' ? 'na dárkový poukaz – přiřadit jen poukazu' : 'za zboží – přiřadit jen objednávce'}</div>` : ''}</td>
+    <td>${p.volno > 0 ? `<select id="vpCil${p.id}" onchange="vyplnitCastkuPrirazeni(${p.id})" style="max-width:280px">${moznostiPrirazeni(p.volno, p.ucel_eet)}</select>
       <input type="number" id="vpCastka${p.id}" min="1" step="0.01" style="width:90px" aria-label="Částka k přiřazení">
       <button class="btn btn-outline btn-sm" id="vpPriradit${p.id}" onclick="priraditPlatbu(${p.id})">Přiřadit</button>` : 'přiřazeno celé'}</td></tr>`).join('')}</tbody></table>
     ${sVolnem.length ? '' : '<div class="polozka">Všechny platby jsou přiřazené.</div>'}`;
