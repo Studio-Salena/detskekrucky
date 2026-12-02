@@ -59,11 +59,11 @@ Klíčová pravidla, ze kterých implementace vychází:
   „NEOSTRE - playground prostredi EET“ (I.CA Public CA/RSA 06/2022), POK končí `-ff`,
   minimální datum tržby 1. 7. 2026, servisní okno čtvrtek 20:00–6:00.
 
-Dárkové poukazy (rozhodnutí majitelky 25. 11. 2026, `docs/eet-rozhodnuti.md`): eviduje se
-**příjem peněz za poukaz** (prodej, nabití karty) jako běžná tržba `celk_trzba`; **uplatnění
-poukazu se neeviduje** (zaplacený, darovaný ani nedoložený kredit), u nákupu s poukazem se eviduje
-jen doplatek. `urceno_cerp_zuct` a `cerp_zuct` se proto neuvádějí. Kap. 13 přitom u voucheru na
-nespecifikované zboží popisuje evidenci nabití i čerpání – rozhodnutí se od tohoto výkladu liší.
+Dárkové poukazy a karty (rozhodnutí 2. 12. 2026, nahrazuje pravidlo z 25. 11.; `docs/eet-rozhodnuti.md`):
+podle kap. 13 = platba v omezené síti. **Nabití u pultu** = `celk_trzba` + `urceno_cerp_zuct`
+(z `platby.urceno_k_cerpani`), **čerpání zaplaceného kreditu u pultu** = `cerp_zuct` a tatáž
+částka v `celk_trzba`, kontaktní doplatek jen v `celk_trzba` (jedna zpráva). Darovaný a nedoložený
+kredit, nákup / platba na dálku (převod, karta online) a čerpání v e-shopu se neevidují.
 
 ## 2. Tři vrstvy (nezaměňovat)
 
@@ -85,19 +85,21 @@ potvrzenou/neevidovanou událost uzavírá a hlídá povolené přechody stavů.
 | Operace | celk_trzba | urceno_cerp_zuct | cerp_zuct |
 |---|---|---|---|
 | prodej hotově / kartou / QR | +cena | – | – |
-| prodej poukazu, nabití karty (kontaktně) | +hodnota | – | – |
-| úhrada poukazu z e-shopu u pultu | +hodnota | – | – |
-| celý nákup poukazem (i darovaným / nedoloženým) | neeviduje se | | |
-| poukaz + doplatek | +doplatek | – | – |
+| prodej poukazu, nabití karty (kontaktně) | +hodnota | +hodnota | – |
+| úhrada poukazu z e-shopu u pultu | +hodnota | +hodnota | – |
+| úhrada poukazu z e-shopu na dálku (převod, karta online) | neeviduje se | | |
+| celý nákup zaplaceným poukazem u pultu | +vyčerpáno | – | +vyčerpáno |
+| zaplacený poukaz + kontaktní doplatek | +vyčerpáno +doplatek | – | +vyčerpáno |
+| darovaný / nedoložený poukaz (+ doplatek) | +doplatek (jinak nic) | – | – |
 | platba osobního odběru u pultu | +platba | – | – |
 | vratka penězi u pultu (k evidované tržbě) | −vráceno | – | – |
-| vrácení zboží zpět na poukaz | neeviduje se | | |
-| vrácení peněz za poukaz u pultu | −vráceno | – | – |
+| vrácení zboží zpět na poukaz (k evidovanému čerpání) | −vráceno | – | −vráceno |
+| vrácení peněz za poukaz u pultu | −vráceno | −vráceno | – |
 | výměna s doplatkem / s vráceným rozdílem | +doplatek / −rozdíl | – | – |
-| storno omylem zapsaného příjmu / vrácení | −/+ původní (jen byl-li evidován) | – | – |
+| storno omylem zapsaného příjmu / vrácení | −/+ původní (jen byl-li evidován) | −původní část určená k čerpání | – |
 | převod, dobírka, e-shop | neeviduje se | | |
 
-Ověřeno na konkrétních příkladech v `test/eet-postgres.test.js` (A1–A16) a skutečně odesláno na
+Ověřeno na konkrétních příkladech v `test/eet-postgres.test.js` (A1–A17, C2) a skutečně odesláno na
 Playground (viz 8).
 
 ## 4. Odesílání, restart, souběh, ztracená odpověď

@@ -401,9 +401,10 @@ router.post('/:id/platba', vyzadovatAdmina, async (req, res) => {
         await client.query('INSERT INTO platby_prirazeni (klic, platba_id, poukaz_id, castka) VALUES ($1,$2,$3,$4)', ['prirazeni-poukaz:' + b.klic, volna.id, poukaz.id, hodnota]);
         platba = volna;
       } else {
-        if (!['hotovost', 'karta', 'qr', 'prevod'].includes(data.zpusob)) throw new evidence.ChybaEvidence(400, 'Vyberte způsob platby.');
-        const naDalku = data.zpusob === 'prevod';
-        platba = await evidence.zapsatPlatbu(client, { klic: `poukaz:${poukaz.id}:platba`, typ: 'prijem', castka: hodnota, zpusob: data.zpusob,
+        // karta_online = kartou na dálku (e-shop, platební odkaz) – platba bez osobního kontaktu, EET ji neeviduje
+        if (!['hotovost', 'karta', 'qr', 'prevod', 'karta_online'].includes(data.zpusob)) throw new evidence.ChybaEvidence(400, 'Vyberte způsob platby.');
+        const naDalku = data.zpusob === 'prevod' || data.zpusob === 'karta_online';
+        platba = await evidence.zapsatPlatbu(client, { klic: `poukaz:${poukaz.id}:platba`, typ: 'prijem', castka: hodnota, zpusob: data.zpusob === 'karta_online' ? 'karta' : data.zpusob,
           okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, zdroj_typ: 'poukaz', zdroj_id: poukaz.id, urceno_k_cerpani: hodnota });
       }
       // platnost běží od úhrady (stejně jako u poukazu prodaného na prodejně)

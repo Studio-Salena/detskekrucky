@@ -1,13 +1,38 @@
 # EET – otevřená rozhodnutí před produkční evidencí
 
-Body 1–4 jsou **uzavřené rozhodnutím majitelky 25. 11. 2026** (souhrn níže), bod 5 zůstává otevřený.
-Původní popis nejasností je u každého bodu ponechán jako podklad.
+Body 1–4 jsou **uzavřené rozhodnutím majitelky 25. 11. 2026** (souhrn níže), **bod 3 nahrazen
+2. 12. 2026** (níže), bod 5 zůstává otevřený. Původní popis nejasností je u každého bodu ponechán
+jako podklad.
+
+## Rozhodnutí 2. 12. 2026 – nahrazuje bod 3 z 25. 11. (potvrzeno majitelkou / účetní)
+
+Dárkový poukaz i plastová karta na peněžní částku = platba v omezené síti (popis položek kap. 13):
+
+| Operace | celk_trzba | urceno_cerp_zuct | cerp_zuct |
+|---|---|---|---|
+| prodej / nabití u pultu (hotově, kartou, QR; i úhrada poukazu z e-shopu u pultu, volná platba s účelem „poukaz“) | +nabito | +nabito | – |
+| nákup / úhrada přes e-shop na dálku (převod, karta online) | neeviduje se | | |
+| nákup u pultu placený zaplaceným kreditem | +vyčerpáno | – | +vyčerpáno |
+| kontaktní doplatek k poukazu | +doplatek (v téže zprávě) | – | – |
+| vrácení zboží zpět na poukaz (k evidovanému čerpání) | −vráceno | – | −vráceno |
+| vrácení peněz za poukaz u pultu | −vráceno | −vráceno | – |
+
+- Body 1 a 2 platí dál: čerpání **darovaného** a **nedoloženého** (historického) kreditu se neeviduje;
+  do `cerp_zuct` jde jen kredit se zaplaceným základem (`kredit_casti.eet_pravidlo = 'cerp_zuct'`).
+- Čerpání v e-shopu se neeviduje (není kontaktní).
+- Bod 4 (volná platba): účel se zadává při přijetí a určuje `urceno_cerp_zuct`; pozdější přiřazení
+  zprávy neopravuje. Otevřené: volná platba přijatá „za zboží“ a přiřazená poukazu (nebo naopak) má
+  pak rozdělení neodpovídající skutečnosti – zvážit zákaz takové změny účelu u kontaktních plateb.
+- Už vzniklé události (podle pravidla z 25. 11.) se nepřepisují ani zpětně neopravují; produkce
+  ke dni změny nic neevidovala.
+- Ověřeno: `test/eet-postgres.test.js` (A2–A17, C2) a skutečně odesláno na Playground
+  (`scripts/eet-playground.js`, 2. 12. 2026 – zprávy s `urceno_cerp_zuct` i `cerp_zuct` potvrzené).
 
 ## Rozhodnutí 25. 11. 2026 (majitelka)
 
 1. **Darovaný poukaz:** eviduje se jen doplatek zákazníka, čerpání daru ne.
 2. **Historické (nedoložené) poukazy:** čerpání se neeviduje.
-3. **Poukazy obecně:** eviduje se příjem platby za poukaz (prodej, nabití karty) jako běžná tržba
+3. **(NAHRAZENO 2. 12. 2026, viz výše)** **Poukazy obecně:** eviduje se příjem platby za poukaz (prodej, nabití karty) jako běžná tržba
    `celk_trzba`, uplatnění poukazu se neeviduje. `urceno_cerp_zuct` ani `cerp_zuct` se neuvádějí.
    Vrácení zboží na poukaz (bez peněz) se neeviduje, vrácení peněz za poukaz u pultu = záporná tržba.
 4. **Volná platba:** z bodu 3 plyne, že změna účelu (zboží ↔ poukaz) tržbu nemění – opravné zprávy

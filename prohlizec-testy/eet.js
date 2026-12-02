@@ -75,14 +75,14 @@ const ok = t => console.log('✔ ' + t);
   assert.equal(vypadek.stav, 'ceka');
   ok('výpadek EET: prodej uložen jednou, pokladna nevybízí k novému zadání, událost čeká ve frontě');
 
-  // 3) celý nákup darovaným poukazem: uplatnění poukazu se neeviduje (rozhodnutí majitelky 25. 11. 2026)
+  // 3) celý nákup darovaným poukazem: čerpání daru se neeviduje (rozhodnutí majitelky 25. 11. 2026, bod 1 trvá)
   const dar = await (await api('/api/poukazy', { klic: 'e2e-dar-1', hodnota: 1000, druh: 'dar', zakoupeno_kde: 'prodejna' })).json();
   assert.ok(dar.kod, JSON.stringify(dar));
   const predDarem = await pocetProdeju();
   p = await prodej(2, '24.5', { platba: 'poukaz', poukaz: dar.kod });
   assert.equal(await pocetProdeju(), predDarem + 1, 'prodej uložen');
   assert.deepEqual(await q("SELECT id FROM eet_udalosti WHERE zdroj_typ = 'prodej' AND zdroj_id = $1", [p.id]), []);
-  ok('nákup celý poukazem: prodej uložen, v EET nic (uplatnění poukazu se neeviduje)');
+  ok('nákup celý darovaným poukazem: prodej uložen, v EET nic (čerpání daru se neeviduje)');
   // stav „vyžaduje rozhodnutí“ pravidla už nevytvářejí, admin ho ale dál umí – jedna událost ručně
   const rozh = (await q(`INSERT INTO eet_udalosti (klic, zdroj_typ, zdroj_id, stav, prostredi, typ, eic, id_provoz, id_pokl, porad_cis, dat_trzby,
       celk_trzba, lhuta_do, podklady, rozhodnuti_duvod, dalsi_pokus_at)
@@ -132,9 +132,9 @@ const ok = t => console.log('✔ ' + t);
   const volna = (await q("SELECT * FROM platby WHERE zdroj_typ = 'volna' ORDER BY id DESC LIMIT 1"))[0];
   assert.equal(Number(volna.urceno_k_cerpani), 700);
   const uv = (await q('SELECT stav, celk_trzba, urceno_cerp_zuct FROM eet_udalosti WHERE volna_platba_id = $1', [volna.id]));
-  assert.deepEqual(uv.map(x => [x.stav, Number(x.celk_trzba), x.urceno_cerp_zuct]), [['potvrzeno', 700, null]]);
+  assert.deepEqual(uv.map(x => [x.stav, Number(x.celk_trzba), Number(x.urceno_cerp_zuct)]), [['potvrzeno', 700, 700]]);
   assert.match(await page.locator('#platbyMsg').innerText(), /EET potvrzeno/);
-  ok('volná hotovost „na poukaz“: účel povinný, bez zpětného data, v EET hned jako běžná tržba');
+  ok('volná hotovost „na poukaz“: účel povinný, bez zpětného data, v EET hned (celk_trzba i urceno_cerp_zuct)');
 
   assert.deepEqual(chyby, [], 'žádné chyby JavaScriptu');
   await b.close(); await db.end();

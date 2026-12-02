@@ -1307,7 +1307,8 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
       <div data-pohled="eet">
         <div class="info-box">🧾 <strong>Evidence tržeb (EET)</strong> – každá tržba u pultu (hotovost, karta, QR, vrácení peněz) se po uložení hned odešle.
           Když EET neodpoví, <strong>prodej je přesto uložený</strong> – nic znovu nezadávejte, zpráva se odešle sama (nejpozději do 48 h od tržby).
-          Prodej dárkového poukazu se eviduje jako tržba, jeho uplatnění ne – u nákupu s poukazem se eviduje jen doplatek.</div>
+          Prodej / nabití dárkového poukazu nebo karty u pultu se eviduje jako tržba určená k čerpání, uplatnění zaplaceného poukazu u pultu jako čerpání (i v celkové tržbě), doplatek jako běžná tržba.
+          Darovaný poukaz a nákup nebo platba přes e-shop na dálku se neevidují.</div>
         <div id="eetProstredi" class="info-box" style="display:none"></div>
         <div id="eetUpozorneni"></div>
         <div class="stats-grid" style="grid-template-columns:repeat(4,1fr)">
@@ -7839,7 +7840,7 @@ async function zobrazitPoukazDetail(id, poukazData=null) {
   document.getElementById('poukazDetail').innerHTML = htmlKartyPoukazu(poukaz, 'poukazBarcode');
   document.getElementById('poukazPlatbaBox').innerHTML = poukaz.stav === 'ceka_na_platbu' ? `<div class="info-box">⏳ <strong>Poukaz čeká na platbu ${Number(poukaz.hodnota).toLocaleString('cs-CZ')} Kč</strong> – do zapsání platby ho nejde použít a zákazník kód e-mailem nedostane.
       <div class="pos-dvojice" style="align-items:end;margin-top:8px">
-        <div class="form-group" style="margin:0"><label for="ppZpusob">Zákazník zaplatil</label><select id="ppZpusob"><option value="prevod">🏦 Převodem</option><option value="hotovost">💵 Hotově</option><option value="karta">💳 Kartou</option><option value="qr">📱 QR</option></select></div>
+        <div class="form-group" style="margin:0"><label for="ppZpusob">Zákazník zaplatil</label><select id="ppZpusob"><option value="prevod">🏦 Převodem</option><option value="hotovost">💵 Hotově</option><option value="karta">💳 Kartou na prodejně</option><option value="karta_online">🌐 Kartou online (na dálku)</option><option value="qr">📱 QR na prodejně</option></select></div>
         <button class="btn btn-primary btn-sm" id="ppBtn" onclick="zapsatPlatbuPoukazu(${poukaz.id})">💰 Zapsat platbu a aktivovat</button>
       </div>
       <div style="font-size:0.8rem;margin-top:6px">Převod, který už je zapsaný jako volná platba, přiřaďte v Účetnictví → Platby a dobírky (nezapočítá se dvakrát).</div>
