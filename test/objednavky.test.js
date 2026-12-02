@@ -157,7 +157,10 @@ test('objednání většího množství než je na skladě je odmítnuto', async
   }));
 
   assert.equal(res.statusCode, 400);
-  assert.match(res.body.chyba, /Nedostatek zbozi/);
+  // srozumitelná hláška s velikostí a počtem kusů, ne interní číslo produktu
+  assert.match(res.body.chyba, /vel\. 24\): skladem už jen 3 ks/);
+  assert.doesNotMatch(res.body.chyba, /produkt 1/);
+  assert.deepEqual(res.body.vyprodano, { produkt_id: 1, velikost: 24, skladem: 3 });
   assert.equal(stav.objednavky.length, 0);
   assert.equal(stav.sklad.find(r => r.produkt_id === 1).pocet_kusu, 3); // sklad nedotčen
 });

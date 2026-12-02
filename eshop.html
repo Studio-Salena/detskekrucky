@@ -1621,8 +1621,37 @@ function aktualizovatCanonical() {
 }
 let produktyNacteny = false;
 const ZAKLADNI_TITULEK = document.title;
-let kosik = JSON.parse(localStorage.getItem('kosik') || '[]');
+// Poškozený uložený košík (nebo zakázané úložiště) nesmí shodit celý e-shop
+let kosik = (() => {
+  try {
+    const k = JSON.parse(localStorage.getItem('kosik') || '[]');
+    return Array.isArray(k) ? k.filter(i => i && typeof i === 'object' && i.id && Number(i.pocet) > 0) : [];
+  } catch (e) { return []; }
+})();
 let aktivniProdukt = null;
+
+// Cesta k objednávce (navstevnost.js -> admin Reporty -> Cesta k objednávce):
+// jen druh kroku a údaje o zboží, žádné osobní údaje. Chybějící skript nevadí.
+const frontaHlaseni = []; // navstevnost.js se načítá odloženě (defer)
+function hlasit(udalost, data) {
+  try {
+    if (window.dkUdalost) window.dkUdalost(udalost, data);
+    else if (frontaHlaseni.length < 20) frontaHlaseni.push([udalost, data]);
+  } catch (e) {}
+}
+document.addEventListener('DOMContentLoaded', () => {
+  if (window.dkUdalost) frontaHlaseni.splice(0).forEach(([u, d]) => hlasit(u, d));
+});
+const hodnotaKosiku = () => kosik.reduce((s, i) => s + Number(i.cena) * Number(i.pocet), 0);
+// Chyby skriptu na stránce (nejvýš 3 za načtení; cizí skripty bez podrobností se vynechají)
+(function hlasitChybySkriptu() {
+  let pocet = 0;
+  window.addEventListener('error', e => {
+    if (pocet >= 3 || !e.message || e.message === 'Script error.') return;
+    pocet++;
+    hlasit('chyba', { druh: 'js', text: e.message + (e.lineno ? ` (řádek ${e.lineno})` : '') });
+  });
+})();
 let vyrobciZnacek = new Map();
 let vybranaVelikost = null;
 
@@ -1831,6 +1860,7 @@ async function nacistProdukty() {
     aktualizovatKosikPodleSkladu();
   } catch(e) {
     document.getElementById('productsGrid').innerHTML = '<div class="empty">Nepodařilo se načíst produkty. Zkuste to prosím znovu.</div>';
+    hlasit('chyba', { druh: 'katalog', text: e && e.message });
   }
 }
 
@@ -2803,7 +2833,7 @@ function velikostiDetailuHtml(p) {
     const mm = !bota ? '' : v.delka_mm && v.sirka_mm ? `vnitřní ${Number(v.delka_mm)} × ${Number(v.sirka_mm)} mm`
       : v.delka_mm ? `vnitřní délka ${Number(v.delka_mm)} mm` : '';
     const vel = Number(v.velikost);
-    return `<button type="button" class="size-btn${v.vyprodano ? ' vyprodano' : ''}" data-velikost="${vel}"${mm && v.delka_mm ? ` data-delka="${Number(v.delka_mm)}"` : ''}${v.vyprodano ? ' disabled' : ` onclick="vybrVelikost(${vel},this)" aria-pressed="false"`} aria-label="${jeVMesicich(p) ? escAttr(textVelikosti(p, vel)) : 'Velikost ' + vel}, ${stav[1]}${mm ? ', ' + mm : ''}">
+    return `<button type="button" class="size-btn${v.vyprodano ? ' vyprodano' : ''}" data-velikost="${vel}"${mm && v.delka_mm ? ` data-delka="${Number(v.delka_mm)}"` : ''}${v.vyprodano ? ' disabled' : ` onclick="vybrVelikost(${vel},this,true)" aria-pressed="false"`} aria-label="${jeVMesicich(p) ? escAttr(textVelikosti(p, vel)) : 'Velikost ' + vel}, ${stav[1]}${mm ? ', ' + mm : ''}">
       <span class="vel">${escHtml(textVelikosti(p, vel))}</span><span class="stav${stav[0] ? ' ' + stav[0] : ''}">${stav[1]}</span><span class="mm">${mm}<span class="nadmerek" hidden></span></span></button>`;
   }).join('');
 }
@@ -3126,11 +3156,13 @@ function spustitPruvodce(vybrat) {
   const btn = document.querySelector(`#detailSizes .size-btn[data-velikost="${Number(d.velikost)}"]`);
   if (!btn) return;
   btn.classList.add('doporucena');
-  if (vybrat) vybrVelikost(Number(d.velikost), btn);
+  if (vybrat) vybrVelikost(Number(d.velikost), btn, true);
 }
 
-function vybrVelikost(vel, btn) {
+// odUzivatele = vybrala zákaznice (klik, průvodce velikostí), ne předvýběr stránkou
+function vybrVelikost(vel, btn, odUzivatele) {
   vybranaVelikost = vel;
+  if (odUzivatele && aktivniProdukt) hlasit('velikost', { produkt: aktivniProdukt.slug || undefined, velikost: vel });
   document.querySelectorAll('#detailSizes .size-btn').forEach(b => { b.classList.remove('selected'); b.setAttribute('aria-pressed', 'false'); });
   btn.classList.add('selected');
   btn.setAttribute('aria-pressed', 'true');
@@ -3217,14 +3249,20 @@ function addToCart(produkt, velikost) {
   const key = velData.produkt_id + '_' + velikost;
   const existujici = kosik.find(i => i.key === key);
   const max = maxKusuVelikosti(velData);
+  const udaje = { produkt: produkt.slug || undefined, produkt_id: velData.produkt_id, velikost, hodnota: Number(velData.cena) };
   if (existujici) {
     existujici.max = max;
-    if (max != null && existujici.pocet >= max) { showToast(hlaskaMaxKusu(max)); return; }
+    if (max != null && existujici.pocet >= max) {
+      showToast(hlaskaMaxKusu(max));
+      hlasit('chyba', { ...udaje, druh: 'max_kusu', text: hlaskaMaxKusu(max) });
+      return;
+    }
     existujici.pocet++;
   } else {
     kosik.push({key, id: velData.produkt_id, nazev: produkt.nazev, znacka: produkt.znacka, emoji: produkt.emoji, foto: fotoProduktu(produkt), velikost, cena: velData.cena, dostupnost: velData.dostupnost === 'dodavatel' ? 'dodavatel' : 'skladem', pocet: 1, max});
   }
   ulozitKosik();
+  hlasit('kosik', udaje);
   zobrazitPridano(produkt, velData);
 }
 
@@ -3333,7 +3371,8 @@ function ikonaPolozkyKosiku(item) {
 }
 
 function ulozitKosik() {
-  localStorage.setItem('kosik', JSON.stringify(kosik));
+  // Bez úložiště (soukromé okno, plné úložiště) košík funguje aspoň do zavření stránky
+  try { localStorage.setItem('kosik', JSON.stringify(kosik)); } catch (e) {}
   const count = kosik.reduce((s, i) => s + i.pocet, 0);
   document.getElementById('cartCount').textContent = count;
   renderKosik();
@@ -3406,6 +3445,7 @@ function openCart() {
   document.getElementById('cartOverlay').classList.add('open');
   document.getElementById('cartSidebar').classList.add('open');
   renderKosik();
+  if (kosik.length) hlasit('kosik_otevren', { hodnota: hodnotaKosiku() });
 }
 
 // Klik na fotku/název v košíku otevře detail produktu s předvybranou velikostí.
@@ -3523,12 +3563,18 @@ async function nacistNastaveniDopravy() {
   try {
     const r = await fetch(API + '/doprava');
     const d = r.ok ? await r.json() : null;
-    if (!platneNastaveniDopravy(d)) return;
+    if (!platneNastaveniDopravy(d)) {
+      hlasit('chyba', { druh: 'doprava', text: r.ok ? 'Neplatné nastavení dopravy' : `HTTP ${r.status}` });
+      return;
+    }
     nastaveniDopravy = d;
     vykreslitVolbyDopravy();
     renderKosik();
     if (document.getElementById('modalCheckout').classList.contains('open')) vykreslitSouhrnObjednavky();
-  } catch (e) { /* zůstanou výchozí ceny */ }
+  } catch (e) {
+    // zůstanou výchozí ceny
+    hlasit('chyba', { druh: 'doprava', text: (e && e.message) || 'Nastavení dopravy se nenačetlo' });
+  }
 }
 
 // --- Výdejní místo GLS ---
@@ -3608,6 +3654,7 @@ async function hledatMistaPpl() {
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !Array.isArray(d.mista)) {
       zobrazitChybuMistaPpl(typeof d.chyba === 'string' ? d.chyba : 'Výdejní místa se nepodařilo načíst. Zkuste to prosím znovu.');
+      hlasit('chyba', { druh: 'vydejni_misto', krok: 1, doprava: 'ppl_vydejni_misto', text: 'PPL: ' + (typeof d.chyba === 'string' ? d.chyba : `hledání míst selhalo (HTTP ${r.status})`) });
       seznam.hidden = true;
       return;
     }
@@ -3924,9 +3971,11 @@ function udajeZFormulare() {
 }
 
 function prejitNaKrok(krok) {
+  const udaje = { doprava: zvolenaDoprava(), platba: zvolenaPlatba() };
   if (krok >= 2 && krok <= 3) {
     const chybaMista = chybaVydejnihoMista(zvolenaDoprava());
     if (chybaMista) {
+      hlasit('chyba', { ...udaje, druh: 'vydejni_misto', krok: 1, text: chybaMista });
       if (krok === 3) prejitNaKrok(1);
       zobrazitChybuMista(zvolenaDoprava(), chybaMista);
       zobrazitChybuCheckoutu(`<div class="msg msg-error">${escHtml(chybaMista)}</div>`);
@@ -3935,9 +3984,14 @@ function prejitNaKrok(krok) {
   }
   if (krok === 3) {
     const chyba = validovatCheckoutFormular(udajeZFormulare());
-    if (chyba) { zobrazitChybuCheckoutu(`<div class="msg msg-error">${escHtml(chyba)}</div>`); return; }
+    if (chyba) {
+      hlasit('chyba', { ...udaje, druh: 'validace', krok: 2, text: chyba });
+      zobrazitChybuCheckoutu(`<div class="msg msg-error">${escHtml(chyba)}</div>`);
+      return;
+    }
     document.getElementById('shrnutiUdaju').innerHTML = shrnutiUdajuHtml(udajeZFormulare());
   }
+  if (krok >= 1 && krok <= 3) hlasit('krok', { ...udaje, krok, hodnota: hodnotaKosiku() });
   vykreslitSouhrnObjednavky();
   document.getElementById('checkoutMsg').innerHTML = '';
   document.querySelectorAll('#modalCheckout .krok-objednavky').forEach(s => { s.hidden = s.dataset.krok !== String(krok); });
@@ -3988,7 +4042,11 @@ async function uplatnitPoukazEshop() {
   try {
     const res = await fetch(API + '/poukazy/overit/' + encodeURIComponent(kod));
     const data = await res.json();
-    if (!res.ok) { msg.innerHTML = `<div class="msg msg-error">${escHtml(data.chyba || 'Poukaz se nepodařilo ověřit.')}</div>`; uplatnenyPoukaz = null; vykreslitSouhrnObjednavky(); return; }
+    if (!res.ok) {
+      msg.innerHTML = `<div class="msg msg-error">${escHtml(data.chyba || 'Poukaz se nepodařilo ověřit.')}</div>`;
+      hlasit('chyba', { druh: 'poukaz', krok: 3, text: data.chyba || 'Poukaz se nepodařilo ověřit.' });
+      uplatnenyPoukaz = null; vykreslitSouhrnObjednavky(); return;
+    }
     uplatnenyPoukaz = data;
     msg.innerHTML = `<div class="msg msg-success">✅ Poukaz uplatněn! Zůstatek ${Number(data.zustatek).toLocaleString('cs-CZ')} Kč</div>`;
     vykreslitSouhrnObjednavky();
@@ -4007,7 +4065,11 @@ async function uplatnitPromoEshop() {
       body: JSON.stringify({ kod, polozky: kosik.map(i => ({ produkt_id: i.id, velikost: i.velikost, pocet: i.pocet })) })
     });
     const data = await res.json();
-    if (!res.ok) { msg.innerHTML = `<div class="msg msg-error">${escHtml(data.chyba || 'Slevový kód se nepodařilo ověřit.')}</div>`; vykreslitSouhrnObjednavky(); return; }
+    if (!res.ok) {
+      msg.innerHTML = `<div class="msg msg-error">${escHtml(data.chyba || 'Slevový kód se nepodařilo ověřit.')}</div>`;
+      hlasit('chyba', { druh: 'promo', krok: 3, text: data.chyba || 'Slevový kód se nepodařilo ověřit.' });
+      vykreslitSouhrnObjednavky(); return;
+    }
     uplatnenaPromo = data;
     msg.innerHTML = `<div class="msg msg-success">✅ ${escHtml(data.popis)} – ušetříte ${Number(data.sleva).toLocaleString('cs-CZ')} Kč</div>`;
     vykreslitSouhrnObjednavky();
@@ -4034,6 +4096,19 @@ function validovatCheckoutFormular({ jmeno, email, telefon, ulice, mesto, psc })
   return null;
 }
 
+// Server odmítl objednávku kvůli skladu ({ produkt_id, velikost, skladem }):
+// položku omezí na dostupný počet, vyprodanou odebere. Vrací true při změně.
+function upravitKosikPoVyprodani(v) {
+  const idx = kosik.findIndex(i => i.id === v.produkt_id && String(i.velikost) === String(v.velikost));
+  if (idx === -1) return false;
+  const skladem = Number(v.skladem) || 0;
+  if (skladem > 0) { kosik[idx].pocet = Math.min(kosik[idx].pocet, skladem); kosik[idx].max = skladem; }
+  else kosik.splice(idx, 1);
+  ulozitKosik();
+  vykreslitSouhrnObjednavky();
+  return true;
+}
+
 function zobrazitChybuCheckoutu(html) {
   const msg = document.getElementById('checkoutMsg');
   msg.innerHTML = html;
@@ -4051,8 +4126,10 @@ async function odeslatObjednavku() {
   const telefon = document.getElementById('chTelefon').value.trim();
   const webova_stranka = document.getElementById('chWebovaStranka').value;
 
+  const udajeCesty = { doprava, platba, krok: 3 };
   const chybaValidace = validovatCheckoutFormular({ jmeno, email, telefon, ulice, mesto, psc });
   if (chybaValidace) {
+    hlasit('chyba', { ...udajeCesty, druh: 'validace', text: chybaValidace });
     // Údaje jsou v kroku 2 - vrátit se tam, ať je vidět, co opravit
     prejitNaKrok(2);
     zobrazitChybuCheckoutu(`<div class="msg msg-error">${escHtml(chybaValidace)}</div>`);
@@ -4060,18 +4137,21 @@ async function odeslatObjednavku() {
   }
   const chybaMista = chybaVydejnihoMista(doprava);
   if (chybaMista) {
+    hlasit('chyba', { ...udajeCesty, druh: 'vydejni_misto', text: chybaMista });
     prejitNaKrok(1);
     zobrazitChybuMista(doprava, chybaMista);
     zobrazitChybuCheckoutu(`<div class="msg msg-error">${escHtml(chybaMista)}</div>`);
     return;
   }
   if (!document.getElementById('chSouhlas').checked) {
+    hlasit('chyba', { ...udajeCesty, druh: 'souhlas', text: 'Nezaškrtnutý souhlas s obchodními podmínkami' });
     zobrazitChybuCheckoutu('<div class="msg msg-error">Pro odeslání objednávky je potřeba souhlasit s obchodními podmínkami.</div>');
     return;
   }
   const vytvoritUcet = !prihlasenyUzivatel && document.getElementById('chVytvoritUcet').checked;
   const ucetHeslo = document.getElementById('chUcetHeslo').value;
   if (vytvoritUcet && ucetHeslo.length < MIN_DELKA_HESLA) {
+    hlasit('chyba', { ...udajeCesty, druh: 'heslo', text: 'Krátké heslo k účtu' });
     zobrazitChybuCheckoutu(`<div class="msg msg-error">Heslo k účtu musí mít alespoň ${MIN_DELKA_HESLA} znaků.</div>`);
     return;
   }
@@ -4081,6 +4161,8 @@ async function odeslatObjednavku() {
   btn.textContent = 'Odesílám...';
 
   const total = kosik.reduce((s, i) => s + i.cena * i.pocet, 0);
+  // Dokončení nebo odmítnutí objednávky zapíše server sám (routes/navstevnost.js)
+  hlasit('odeslano', { doprava, platba, hodnota: total });
 
   try {
     const res = await fetch(API + '/objednavky', {
@@ -4098,7 +4180,9 @@ async function odeslatObjednavku() {
         vydejni_misto_zasilkovna: jeVydejniMistoZasilkovny(doprava) && zasVydejniMisto ? zasVydejniMisto : undefined
       })
     });
-    const data = await res.json();
+    // Výpadek serveru může vrátit stránku místo JSON - pak obecná hláška, ne "chyba spojení"
+    const data = await res.json().catch(() => null) || {};
+    if (!res.ok && !data.chyba) hlasit('chyba', { ...udajeCesty, druh: 'server', text: `Server neodpověděl (HTTP ${res.status})` });
 
     if (res.ok) {
       kosik = [];
@@ -4137,11 +4221,15 @@ async function odeslatObjednavku() {
       btn.disabled = false;
       btn.textContent = 'Objednávka zavazující k platbě';
     } else {
-      zobrazitChybuCheckoutu(`<div class="msg msg-error">${escHtml(data.chyba || 'Chyba serveru. Zkuste to prosím znovu.')}</div>`);
+      // Zboží se mezitím vyprodalo: košík rovnou srovnat se skladem, ať jde objednat zbytek
+      const upraveno = data.vyprodano ? upravitKosikPoVyprodani(data.vyprodano) : false;
+      const dodatek = upraveno ? (kosik.length ? ' Košík jsme upravili – zkontrolujte ho prosím a objednávku odešlete znovu.' : ' Košík je teď prázdný.') : '';
+      zobrazitChybuCheckoutu(`<div class="msg msg-error">${escHtml((data.chyba || 'Chyba serveru. Zkuste to prosím znovu.') + dodatek)}</div>`);
       btn.disabled = false;
       btn.textContent = 'Objednávka zavazující k platbě';
     }
   } catch(e) {
+    hlasit('chyba', { ...udajeCesty, druh: 'sit', text: (e && e.message) || 'Chyba při odesílání' });
     zobrazitChybuCheckoutu('<div class="msg msg-error">Chyba při odesílání. Zkuste to prosím znovu.</div>');
     btn.disabled = false;
     btn.textContent = 'Objednávka zavazující k platbě';

@@ -139,6 +139,18 @@ body{background:var(--app-bg)}
 .tecka-volno{background:#7A816C}
 .rez-kalendar-legenda{font-size:0.75rem;color:var(--text-light);padding:4px 16px 12px;display:flex;align-items:center;gap:4px}
 .report-pozn{font-size:0.85rem;color:var(--text-light);margin:-6px 0 14px;max-width:80ch}
+/* Reporty -> Cesta k objednávce: trychtýř (jedna řada, hodnoty přímo u pruhů) */
+.trychtyr{display:grid;gap:6px}
+.trychtyr-radek{display:grid;grid-template-columns:minmax(150px,240px) 1fr minmax(170px,auto);gap:12px;align-items:center;font-size:0.85rem}
+.trychtyr-pruh{height:22px;background:var(--app-line);border-radius:0 4px 4px 0;position:relative}
+.trychtyr-pruh span{display:block;height:100%;background:var(--brown);border-radius:0 4px 4px 0;min-width:2px}
+.trychtyr-hodnota{font-weight:700;color:var(--text)}
+.trychtyr-hodnota small{font-weight:400;color:var(--text-light)}
+.trychtyr-odchod{grid-column:2 / 4;font-size:0.75rem;color:var(--text-light);margin:-2px 0 2px}
+.zmena-plus{color:var(--sage-tmava)}.zmena-minus{color:var(--red)}
+.kontrola-seznam{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.kontrola-seznam li{display:grid;grid-template-columns:auto 160px 1fr;gap:10px;font-size:0.85rem;align-items:start}
+@media (max-width:700px){.trychtyr-radek{grid-template-columns:1fr}.trychtyr-odchod{grid-column:1}.kontrola-seznam li{grid-template-columns:auto 1fr}.kontrola-seznam li span:last-child{grid-column:1 / 3}}
 @media(max-width:1199px){.stats-grid.rez-karty{grid-template-columns:repeat(3,minmax(0,1fr))}.rez-mrizka{grid-template-columns:1fr}}
 /* Termíny seskupené po dnech - den se rozbalí na jednotlivé časy */
 .slot-den{border-bottom:1px solid var(--app-line)}
@@ -571,6 +583,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'trzby')"><span class="nav-text">Tržby</span></button>
           <button type="button" class="nav-item" onclick="showPage('prodejna',this,'prehledy')"><span class="nav-text">Prodeje</span></button>
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'odprodej')"><span class="nav-text">Odprodej</span></button>
+          <button type="button" class="nav-item" onclick="showPage('reporty',this,'cesta')"><span class="nav-text">Cesta k objednávce</span></button>
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'poukazy')"><span class="nav-text">Poukazy</span></button>
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'navstevnost')"><span class="nav-text">Návštěvnost</span></button>
           <button type="button" class="nav-item" onclick="showPage('ucetnictvi',this)"><span class="nav-text">Účetnictví</span></button>
@@ -1002,6 +1015,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <button type="button" role="tab" data-cil="trzby" onclick="prepnoutPohled('reporty','trzby')">Tržby</button>
         <button type="button" role="tab" onclick="showPage('prodejna',null,'prehledy')">Prodeje</button>
         <button type="button" role="tab" data-cil="odprodej" onclick="prepnoutPohled('reporty','odprodej')">Odprodej</button>
+        <button type="button" role="tab" data-cil="cesta" onclick="prepnoutPohled('reporty','cesta')">Cesta k objednávce</button>
         <button type="button" role="tab" data-cil="poukazy" onclick="prepnoutPohled('reporty','poukazy')">Poukazy</button>
         <button type="button" role="tab" data-cil="navstevnost" onclick="prepnoutPohled('reporty','navstevnost')">Návštěvnost</button>
         <button type="button" role="tab" onclick="showPage('ucetnictvi')">Účetnictví</button>
@@ -1061,6 +1075,74 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <div class="table-wrap">
           <div class="table-header"><h3>👑 Nejprodávanější velikosti podle kategorií</h3></div>
           <div id="odpTopKategorie"><div class="loading">Načítám...</div></div>
+        </div>
+      </div>
+
+      <div data-pohled="cesta">
+        <p class="report-pozn">Jak lidé v e-shopu postupují od prohlížení bot k dokončené objednávce, kde odcházejí a jaké chyby jim nákup zkomplikovaly. Měří se bez cookies jako návštěvnost: člověk = unikátní za den (za delší období součet dnů), vaše návštěvy z prohlížeče s administrací se nepočítají. Kdo vloží do košíku dnes a objedná zítra, je dnes „nedokončený“ a zítra „dokončený“. Prodané kusy jsou ze skutečných objednávek (bez zrušených). Měří se od nasazení této funkce.</p>
+        <div class="filter-pills" id="cestaObdobi" role="group" aria-label="Období" style="align-items:center">
+          <button type="button" class="pill" data-obdobi="7" onclick="nastavitObdobiCesty('7')">7 dní</button>
+          <button type="button" class="pill active" data-obdobi="30" onclick="nastavitObdobiCesty('30')">30 dní</button>
+          <button type="button" class="pill" data-obdobi="mesic" onclick="nastavitObdobiCesty('mesic')">Tento měsíc</button>
+          <button type="button" class="pill" data-obdobi="minuly" onclick="nastavitObdobiCesty('minuly')">Minulý měsíc</button>
+          <button type="button" class="pill" data-obdobi="rok" onclick="nastavitObdobiCesty('rok')">12 měsíců</button>
+          <span style="display:inline-flex;gap:6px;align-items:center;margin-left:8px">
+            <label for="cestaOd">od</label><input type="date" id="cestaOd" onchange="nastavitObdobiCesty('vlastni')">
+            <label for="cestaDo">do</label><input type="date" id="cestaDo" onchange="nastavitObdobiCesty('vlastni')">
+          </span>
+        </div>
+        <p class="report-pozn" id="cestaSrovnani"></p>
+        <div class="stats-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+          <div class="stat-card"><div class="stat-label">Návštěvníci e-shopu</div><div class="stat-value" id="cestaStatNavstevnici">...</div><div class="stat-sub" id="cestaStatNavstevniciSub"></div></div>
+          <div class="stat-card"><div class="stat-label">Přidali do košíku</div><div class="stat-value" id="cestaStatKosik">...</div><div class="stat-sub" id="cestaStatKosikSub"></div></div>
+          <div class="stat-card"><div class="stat-label">Dokončili nákup</div><div class="stat-value" id="cestaStatHotovo">...</div><div class="stat-sub" id="cestaStatHotovoSub"></div></div>
+          <div class="stat-card"><div class="stat-label">Nedokončené košíky</div><div class="stat-value" id="cestaStatNedokonceno">...</div><div class="stat-sub" id="cestaStatNedokoncenoSub"></div></div>
+        </div>
+        <div class="table-wrap">
+          <div class="table-header"><h3>🪜 Cesta k objednávce – kolik lidí došlo do kterého kroku</h3></div>
+          <p class="report-pozn" id="cestaNejvetsiOdchod" style="margin:0 0 12px"></p>
+          <div id="cestaTrychtyr" class="trychtyr"><div class="loading">Načítám...</div></div>
+        </div>
+        <div class="table-wrap">
+          <div class="table-header" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <h3>✅ Kontrola objednávkového procesu</h3>
+            <button type="button" class="btn btn-outline" onclick="nactiKontroluObjednavek()">↻ Zkontrolovat znovu</button>
+          </div>
+          <div id="cestaKontrola"><div class="loading">Načítám...</div></div>
+        </div>
+        <div class="table-wrap">
+          <div class="table-header"><h3>⚠️ Chyby, které zkomplikovaly nákup</h3></div>
+          <div id="cestaChybyDruhy"><div class="loading">Načítám...</div></div>
+          <div id="cestaChyby" style="margin-top:14px"></div>
+        </div>
+        <div class="table-wrap">
+          <div class="table-header"><h3>🚚 Odeslání objednávky podle dopravy a platby</h3></div>
+          <div id="cestaDopravaPlatba"><div class="loading">Načítám...</div></div>
+        </div>
+        <div class="table-wrap">
+          <div class="table-header" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <h3>👟 Výkon bot</h3>
+            <label style="display:inline-flex;gap:6px;align-items:center">Seřadit
+              <select id="cestaRazeniProduktu" onchange="vykreslitProduktyCesty()">
+                <option value="zobrazeni">nejvíc zobrazení</option>
+                <option value="malo">hodně zobrazení, málo prodejů</option>
+                <option value="kosik">nejvíc v košíku</option>
+                <option value="prodano">nejvíc prodaných</option>
+              </select>
+            </label>
+          </div>
+          <p class="report-pozn" style="margin:0 0 10px">Zobrazili = lidé, kteří otevřeli detail boty v e-shopu. Do košíku = lidé, kteří ji přidali. Konverze = objednávky s botou ÷ lidé, kteří ji zobrazili. ⚠️ = aspoň 20 lidí ji zobrazilo, ale kupuje se méně než za polovinu průměru – stojí za kontrolu fotek, ceny, popisu nebo dostupných velikostí.</p>
+          <div id="cestaProdukty"><div class="loading">Načítám...</div></div>
+        </div>
+        <div class="table-wrap">
+          <div class="table-header" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <h3>📏 Výkon velikostí</h3>
+            <label style="display:inline-flex;gap:6px;align-items:center">Kategorie
+              <select id="cestaKategorieVyber" onchange="vykreslitVelikostiCesty()"><option value="*">Všechny</option></select>
+            </label>
+          </div>
+          <p class="report-pozn" style="margin:0 0 10px">Vybrali = lidé, kteří v detailu boty klikli na velikost (nebo ji doporučil průvodce). Do košíku = lidé, kteří velikost přidali. Prodáno = kusy z objednávek e-shopu.</p>
+          <div id="cestaVelikosti"><div class="loading">Načítám...</div></div>
         </div>
       </div>
 
@@ -8794,6 +8876,7 @@ function poslednichMesicu(n) {
 async function loadReporty() {
   loadNavstevnost();
   loadOdprodej();
+  loadCesta();
   try {
     const [obj, prodejna, celySklad, poukazyPouziti, poukazy] = await Promise.all([
       adminFetch(API+'/objednavky').then(r=>r.json()).catch(()=>[]),
@@ -9027,6 +9110,167 @@ function vykreslitTopVelikostiKategorii() {
       <td>${k.dalsi.length ? k.dalsi.map(r => `${escH(r.nazev)} (${cisloCs(ks(r))} ks)`).join(', ') : '–'}</td>
       <td style="text-align:right">${cisloCs(k.ksCelkem)} ks</td></tr>`).join('')}
     </tbody></table>`;
+}
+
+// CESTA K OBJEDNÁVCE (Reporty -> Cesta k objednávce, server routes/navstevnost.js
+// GET /cesta a /kontrola, pravidla lib/cestaZakaznika.js)
+let cestaObdobi = '30';
+let cestaPozadavek = 0;
+let cestaData = null;
+function nastavitObdobiCesty(obdobi) {
+  if (obdobi === 'vlastni' && (!document.getElementById('cestaOd').value || !document.getElementById('cestaDo').value)) return;
+  cestaObdobi = obdobi;
+  document.querySelectorAll('#cestaObdobi .pill').forEach(p => p.classList.toggle('active', p.dataset.obdobi === obdobi));
+  loadCesta();
+}
+const procentoCs = (cast, celek) => celek ? (100 * cast / celek).toLocaleString('cs-CZ', { maximumFractionDigits: 1 }) + ' %' : '—';
+// Změna proti předchozímu období; vicJeHorsi = růst je špatně (chyby, odchody)
+function zmenaCesty(akt, pred, vicJeHorsi) {
+  akt = Number(akt) || 0; pred = Number(pred) || 0;
+  if (!akt && !pred) return '';
+  if (!pred) return '<span class="zmena-plus">nově</span>';
+  const pct = Math.round(100 * (akt - pred) / pred);
+  if (pct === 0) return '<span>beze změny</span>';
+  const dobre = vicJeHorsi ? pct < 0 : pct > 0;
+  return `<span class="${dobre ? 'zmena-plus' : 'zmena-minus'}">${pct > 0 ? '▲ +' : '▼ '}${pct} %</span>`;
+}
+async function loadCesta() {
+  let od, doDne;
+  if (cestaObdobi === 'vlastni') {
+    od = document.getElementById('cestaOd').value;
+    doDne = document.getElementById('cestaDo').value;
+  } else {
+    [od, doDne] = rozsahNavstevnosti(cestaObdobi);
+    document.getElementById('cestaOd').value = od;
+    document.getElementById('cestaDo').value = doDne;
+  }
+  nactiKontroluObjednavek();
+  const cislo_pozadavku = ++cestaPozadavek;
+  let data;
+  try {
+    const res = await adminFetch(`${API}/navstevnost/cesta?od=${encodeURIComponent(od)}&do=${encodeURIComponent(doDne)}`);
+    data = await res.json();
+    if (!res.ok) throw new Error(data.chyba || 'Chyba serveru');
+  } catch (e) {
+    if (cislo_pozadavku !== cestaPozadavek) return;
+    ['cestaTrychtyr', 'cestaChybyDruhy', 'cestaDopravaPlatba', 'cestaProdukty', 'cestaVelikosti'].forEach(id => {
+      document.getElementById(id).innerHTML = `<div class="empty">Přehled se nepodařilo načíst: ${escH(e.message)}</div>`;
+    });
+    return;
+  }
+  if (cislo_pozadavku !== cestaPozadavek) return;
+  cestaData = data;
+  const f = iso => new Date(iso + 'T00:00:00').toLocaleDateString('cs-CZ');
+  const t = data.trychtyr, tp = data.trychtyr_predchozi;
+  const krok = (tr, k) => (tr.kroky.find(x => x.klic === k) || { pocet: 0 }).pocet;
+  document.getElementById('cestaSrovnani').textContent = `Období ${f(data.od)} – ${f(data.do)}, srovnání s předchozím stejně dlouhým obdobím ${f(data.predchozi.od)} – ${f(data.predchozi.do)}.`;
+
+  const navst = krok(t, 'eshop'), kos = krok(t, 'kosik'), hot = krok(t, 'objednavka');
+  document.getElementById('cestaStatNavstevnici').textContent = cisloCs(navst);
+  document.getElementById('cestaStatNavstevniciSub').innerHTML = `${zmenaCesty(navst, krok(tp, 'eshop'))} · dříve ${cisloCs(krok(tp, 'eshop'))}`;
+  document.getElementById('cestaStatKosik').textContent = cisloCs(kos);
+  document.getElementById('cestaStatKosikSub').innerHTML = `${procentoCs(kos, navst)} návštěvníků · ${zmenaCesty(kos, krok(tp, 'kosik'))}`;
+  document.getElementById('cestaStatHotovo').textContent = cisloCs(hot);
+  document.getElementById('cestaStatHotovoSub').innerHTML = `konverze ${procentoCs(hot, navst)} (dříve ${procentoCs(krok(tp, 'objednavka'), krok(tp, 'eshop'))}) · ${zmenaCesty(hot, krok(tp, 'objednavka'))}`
+    + `<br>objednávek v systému: ${cisloCs(data.objednavky.pocet)} (${kc(Math.round(data.objednavky.trzba))})`;
+  document.getElementById('cestaStatNedokonceno').textContent = t.nedokonceno_procent === null ? '—' : `${t.nedokonceno_procent.toLocaleString('cs-CZ')} %`;
+  document.getElementById('cestaStatNedokoncenoSub').innerHTML = `${cisloCs(t.nedokonceno)} lidí s košíkem bez objednávky · dříve ${tp.nedokonceno_procent === null ? '—' : tp.nedokonceno_procent.toLocaleString('cs-CZ') + ' %'}`;
+
+  // trychtýř: šířka pruhu = podíl z návštěvníků e-shopu
+  document.getElementById('cestaNejvetsiOdchod').innerHTML = t.nejvetsi_odchod
+    ? `Nejvíc lidí odchází po kroku <strong>„${escH(t.nejvetsi_odchod.z)}“</strong>: ${cisloCs(t.nejvetsi_odchod.odesli)} lidí (${t.nejvetsi_odchod.procent.toLocaleString('cs-CZ')} %).`
+    : '';
+  document.getElementById('cestaTrychtyr').innerHTML = !navst
+    ? '<div class="empty">Za toto období zatím žádná data</div>'
+    : t.kroky.map((k, i) => {
+        const sirka = navst ? Math.min(100, 100 * k.pocet / navst) : 0;
+        const odchod = i && k.odesli ? `<div class="trychtyr-odchod">↳ odešlo ${cisloCs(k.odesli)} lidí (${procentoCs(k.odesli, t.kroky[i - 1].pocet)} z předchozího kroku)</div>` : '';
+        return `<div class="trychtyr-radek" title="${escAttr(k.nazev)}: ${cisloCs(k.pocet)} lidí, ${k.z_prvniho ?? 0} % návštěvníků e-shopu; předchozí období ${cisloCs(k.pocet_predchozi)}">
+            <div>${escH(k.nazev)}</div>
+            <div class="trychtyr-pruh"><span style="width:${sirka}%"></span></div>
+            <div class="trychtyr-hodnota">${cisloCs(k.pocet)} <small>· ${k.z_prvniho === null ? '—' : k.z_prvniho.toLocaleString('cs-CZ') + ' %'} · dříve ${cisloCs(k.pocet_predchozi)} ${zmenaCesty(k.pocet, k.pocet_predchozi)}</small></div>
+          </div>${odchod}`;
+      }).join('');
+
+  // chyby
+  const celkemChyb = data.chyby_druhy.reduce((s, r) => s + r.pocet, 0);
+  document.getElementById('cestaChybyDruhy').innerHTML = !celkemChyb
+    ? `<div class="empty">Za toto období žádné chyby${data.chyby_celkem_pred ? ` (předchozí období ${cisloCs(data.chyby_celkem_pred)})` : ''} 🎉</div>`
+    : `<p class="report-pozn" style="margin:0 0 8px">Celkem ${cisloCs(celkemChyb)}× · předchozí období ${cisloCs(data.chyby_celkem_pred)}× ${zmenaCesty(celkemChyb, data.chyby_celkem_pred, true)}</p>`
+      + tabulkaNavstevnosti(data.chyby_druhy, [
+        { nazev: 'Druh chyby', hodnota: r => escH(r.nazev) },
+        { nazev: 'Kolikrát', hodnota: r => cisloCs(r.pocet) },
+        { nazev: 'Lidí', hodnota: r => cisloCs(r.lide) },
+        { nazev: 'Předchozí období', hodnota: r => `${cisloCs(r.pocet_pred)} ${zmenaCesty(r.pocet, r.pocet_pred, true)}` }
+      ], '');
+  const NAZVY_KROKU = { 1: 'doprava a platba', 2: 'údaje', 3: 'shrnutí / odeslání' };
+  document.getElementById('cestaChyby').innerHTML = !data.chyby.length ? '' : '<h4 style="margin:0 0 8px">Nejčastější hlášky</h4>' + tabulkaNavstevnosti(data.chyby, [
+    { nazev: 'Hláška', hodnota: r => `<strong>${escH(r.nazev)}</strong>${r.chyba_text ? `<br><span style="color:var(--text-light)">${escH(r.chyba_text)}</span>` : ''}` },
+    { nazev: 'Krok', hodnota: r => r.krok ? escH(NAZVY_KROKU[r.krok] || r.krok) : '—' },
+    { nazev: 'Doprava / platba', hodnota: r => escH([...(r.dopravy || []), ...(r.platby || [])].join(', ') || '—') },
+    { nazev: 'Kolikrát', hodnota: r => cisloCs(r.pocet) },
+    { nazev: 'Lidí', hodnota: r => cisloCs(r.lide) },
+    { nazev: 'Naposledy', hodnota: r => escH(new Date(r.posledni).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })) }
+  ], '');
+
+  document.getElementById('cestaDopravaPlatba').innerHTML = tabulkaNavstevnosti(data.doprava_platba, [
+    { nazev: 'Doprava', hodnota: r => escH(r.doprava_nazev) },
+    { nazev: 'Platba', hodnota: r => escH(r.platba_nazev) },
+    { nazev: 'Odeslali (lidí)', hodnota: r => cisloCs(r.odeslali) },
+    { nazev: 'Dokončeno', hodnota: r => cisloCs(r.dokonceno) },
+    { nazev: 'Chyby', hodnota: r => r.chyby ? `<span class="stat-red">${cisloCs(r.chyby)}</span>` : '0' }
+  ], 'Za toto období nikdo objednávku neodesílal');
+
+  // výběr kategorie u velikostí
+  const vyber = document.getElementById('cestaKategorieVyber');
+  const puvodni = vyber.value;
+  const sKategorii = new Set(data.velikosti.map(r => r.kategorie).filter(k => k !== '*' && k));
+  vyber.innerHTML = '<option value="*">Všechny</option>' + data.kategorie.filter(k => sKategorii.has(k.slug))
+    .map(k => `<option value="${escAttr(k.slug)}">${escH(k.nazev)}</option>`).join('');
+  vyber.value = [...vyber.options].some(o => o.value === puvodni) ? puvodni : '*';
+  vykreslitProduktyCesty();
+  vykreslitVelikostiCesty();
+}
+function vykreslitProduktyCesty() {
+  if (!cestaData) return;
+  const razeni = document.getElementById('cestaRazeniProduktu').value;
+  let radky = [...cestaData.produkty];
+  if (razeni === 'malo') radky = radky.filter(r => r.malo_prodeju).concat(radky.filter(r => !r.malo_prodeju));
+  else if (razeni !== 'zobrazeni') radky.sort((a, b) => b[razeni] - a[razeni] || b.zobrazeni - a.zobrazeni);
+  document.getElementById('cestaProdukty').innerHTML = tabulkaNavstevnosti(radky.slice(0, 60), [
+    { nazev: 'Bota', hodnota: r => (r.malo_prodeju ? '⚠️ ' : '') + (r.nazev ? escH(`${r.znacka || ''} ${r.nazev}`.trim()) : `${escH(r.produkt)} <span style="color:var(--text-light)">(už není v katalogu)</span>`) },
+    { nazev: 'Zobrazili', hodnota: r => `${cisloCs(r.zobrazeni)} ${zmenaCesty(r.zobrazeni, r.zobrazeni_pred)}` },
+    { nazev: 'Do košíku', hodnota: r => `${cisloCs(r.kosik)} <small style="color:var(--text-light)">${r.do_kosiku_procent === null ? '' : r.do_kosiku_procent.toLocaleString('cs-CZ') + ' %'}</small>` },
+    { nazev: 'Prodáno ks', hodnota: r => `${cisloCs(r.prodano)} ${zmenaCesty(r.prodano, r.prodano_pred)}` },
+    { nazev: 'Konverze', hodnota: r => r.konverze_procent === null ? '—' : r.konverze_procent.toLocaleString('cs-CZ') + ' %' }
+  ], 'Za toto období zatím žádná data');
+}
+function vykreslitVelikostiCesty() {
+  if (!cestaData) return;
+  const kat = document.getElementById('cestaKategorieVyber').value;
+  const radky = cestaData.velikosti.filter(r => r.kategorie === kat)
+    .sort((a, b) => (parseFloat(a.velikost) - parseFloat(b.velikost)) || String(a.velikost).localeCompare(String(b.velikost), 'cs'));
+  const max = Math.max(...radky.map(r => r.vybrali), 1);
+  document.getElementById('cestaVelikosti').innerHTML = tabulkaNavstevnosti(radky, [
+    { nazev: 'Velikost', hodnota: r => escH(r.velikost) + (r.vybrali === max && r.vybrali > 0 ? ' 👑' : '') },
+    { nazev: 'Vybrali', hodnota: r => `${cisloCs(r.vybrali)} ${zmenaCesty(r.vybrali, r.vybrali_pred)}` },
+    { nazev: 'Do košíku', hodnota: r => `${cisloCs(r.kosik)} <small style="color:var(--text-light)">${r.vybrali ? procentoCs(Math.min(r.kosik, r.vybrali), r.vybrali) : ''}</small>` },
+    { nazev: 'Prodáno ks', hodnota: r => `${cisloCs(r.prodano)} ${zmenaCesty(r.prodano, r.prodano_pred)}` }
+  ], 'Za toto období zatím žádná data');
+}
+async function nactiKontroluObjednavek() {
+  const el = document.getElementById('cestaKontrola');
+  try {
+    const res = await adminFetch(`${API}/navstevnost/kontrola`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.chyba || 'Chyba serveru');
+    const IKONY = { ok: '✅', varovani: '⚠️', chyba: '❌', info: 'ℹ️' };
+    const poradi = { chyba: 0, varovani: 1, ok: 2, info: 3 };
+    el.innerHTML = '<ul class="kontrola-seznam">' + [...data.kontroly].sort((a, b) => poradi[a.stav] - poradi[b.stav])
+      .map(k => `<li><span aria-label="${escAttr(k.stav)}">${IKONY[k.stav] || ''}</span><strong>${escH(k.nazev)}</strong><span>${escH(k.text)}</span></li>`).join('') + '</ul>';
+  } catch (e) {
+    el.innerHTML = `<div class="empty">Kontrolu se nepodařilo načíst: ${escH(e.message)}</div>`;
+  }
 }
 
 // NÁVŠTĚVNOST (Reporty -> Návštěvnost, server routes/navstevnost.js)

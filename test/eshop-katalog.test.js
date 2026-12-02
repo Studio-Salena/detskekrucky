@@ -185,7 +185,7 @@ test('detail: tabulka velikostí s vyprodanou (nejde vybrat), u dodavatele a vni
   assert.match(radky[0], /vnitřní 158 × 63 mm/, 'vyprodaná velikost ukazuje rozměry');
   assert.match(radky[0], /Není skladem/);
   assert.doesNotMatch(radky[0], /onclick/);
-  assert.match(radky[1], /onclick="vybrVelikost\(24,this\)" aria-pressed="false"/);
+  assert.match(radky[1], /onclick="vybrVelikost\(24,this,true\)" aria-pressed="false"/);
   assert.match(radky[1], /Skladem<\/span><span class="mm">vnitřní 165 × 65 mm/);
   assert.match(radky[2], /U dodavatele \(7–14 dní\)/);
   assert.match(radky[2], /vnitřní délka 172 mm/);

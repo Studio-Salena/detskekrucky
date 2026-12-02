@@ -11,11 +11,11 @@
     try { return localStorage.getItem('dkNepocitatNavstevy') === '1'; } catch (e) { return false; }
   }
 
-  function poslat(data) {
+  function poslat(data, cesta) {
     if (nepocitat()) return;
     try {
       // text/plain = jednoduchý požadavek bez CORS preflightu
-      fetch(API, { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'text/plain' }, keepalive: true, mode: 'cors', credentials: 'omit' }).catch(function () {});
+      fetch(API + (cesta || ''), { method: 'POST', body: JSON.stringify(data), headers: { 'Content-Type': 'text/plain' }, keepalive: true, mode: 'cors', credentials: 'omit' }).catch(function () {});
     } catch (e) {}
   }
 
@@ -31,5 +31,13 @@
   // Otevření detailu boty v e-shopu (přechod uvnitř webu, ne nový příchod)
   window.dkNavsteva = function (produkt) {
     poslat({ stranka: location.pathname, produkt: produkt, odkaz: location.href });
+  };
+
+  // Cesta k objednávce (lib/cestaZakaznika.js): výběr velikosti, košík, kroky
+  // objednávky a chyby. Jen druh události a údaje o zboží, žádné osobní údaje.
+  window.dkUdalost = function (udalost, data) {
+    var d = { udalost: udalost };
+    if (data) for (var k in data) if (Object.prototype.hasOwnProperty.call(data, k)) d[k] = data[k];
+    poslat(d, '/udalost');
   };
 })();

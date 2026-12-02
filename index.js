@@ -92,6 +92,8 @@ app.get('/', (req, res) => {
 });
 
 app.use('/api/sklad', skladRoutes);
+// Cesta k objednávce: dokončený nákup / důvod odmítnutí zapíše server (routes/navstevnost.js)
+app.post('/api/objednavky', navstevnostRoutes.sledovatOdeslaniObjednavky);
 app.use('/api/objednavky', objednavkyRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/platby', platbyRoutes);

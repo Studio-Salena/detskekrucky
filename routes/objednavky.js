@@ -365,7 +365,10 @@ router.post('/', async (req, res) => {
       );
       if (sklad.rows.length === 0) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ chyba: `Nedostatek zbozi na sklade: produkt ${p.produkt_id} velikost ${p.velikost}` });
+        return res.status(400).json({
+          chyba: `Velikost ${p.velikost} jedné z bot v košíku už není v nabídce. Odeberte ji prosím z košíku.`,
+          vyprodano: { produkt_id: p.produkt_id, velikost: p.velikost, skladem: 0 }
+        });
       }
       const radek = sklad.rows[0];
       // Produkt skrytý v adminu (jen pro prodejnu) - mohl zůstat zákazníkovi
@@ -377,7 +380,13 @@ router.post('/', async (req, res) => {
       const jeUDodavatele = radek.dostupnost === 'dodavatel';
       if (!jeUDodavatele && radek.pocet_kusu < p.pocet) {
         await client.query('ROLLBACK');
-        return res.status(400).json({ chyba: `Nedostatek zbozi na sklade: produkt ${p.produkt_id} velikost ${p.velikost}` });
+        const skladem = Math.max(Number(radek.pocet_kusu) || 0, 0);
+        return res.status(400).json({
+          chyba: skladem > 0
+            ? `${radek.nazev} (vel. ${p.velikost}): skladem už jen ${skladem} ks. Upravte prosím počet v košíku.`
+            : `${radek.nazev} (vel. ${p.velikost}) se mezitím vyprodala. Odeberte ji prosím z košíku.`,
+          vyprodano: { produkt_id: p.produkt_id, velikost: p.velikost, skladem }
+        });
       }
       const klic = `${p.produkt_id}_${p.velikost}`;
       const cenaSkutecna = Number(radek.cena);
@@ -572,7 +581,9 @@ odeslat_upozorneni_objednavky({
 
   } catch (err) {
     await client.query('ROLLBACK');
-    res.status(500).json({ chyba: err.message });
+    // Technický text chyby (databáze) jen do logu, zákazník dostane srozumitelnou větu
+    console.error('Objednávku se nepodařilo založit:', err.message);
+    res.status(500).json({ chyba: 'Objednávku se teď nepodařilo uložit. Zkuste ji prosím odeslat znovu za chvíli, případně nám zavolejte.' });
   } finally {
     client.release();
   }
