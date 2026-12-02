@@ -1108,6 +1108,11 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
           <div id="cestaTrychtyr" class="trychtyr"><div class="loading">Načítám...</div></div>
         </div>
         <div class="table-wrap">
+          <div class="table-header"><h3>🛒 Kde lidé s košíkem odešli a proč</h3></div>
+          <p class="report-pozn" style="margin:0 0 12px">Jen lidé, kteří něco přidali do košíku a ten den objednávku nedokončili. U každého se počítá krok, kam nejdál došli, doprava a platba zvolené naposledy, poslední známá hodnota košíku a chyby, na které narazili. Ceny dopravy a hranice dopravy zdarma jsou podle dnešního nastavení.</p>
+          <div id="cestaOdchody"><div class="loading">Načítám...</div></div>
+        </div>
+        <div class="table-wrap">
           <div class="table-header" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
             <h3>✅ Kontrola objednávkového procesu</h3>
             <button type="button" class="btn btn-outline" onclick="nactiKontroluObjednavek()">↻ Zkontrolovat znovu</button>
@@ -9188,7 +9193,7 @@ async function loadCesta() {
     if (!res.ok) throw new Error(data.chyba || 'Chyba serveru');
   } catch (e) {
     if (cislo_pozadavku !== cestaPozadavek) return;
-    ['cestaTrychtyr', 'cestaChybyDruhy', 'cestaDopravaPlatba', 'cestaProdukty', 'cestaVelikosti'].forEach(id => {
+    ['cestaTrychtyr', 'cestaOdchody', 'cestaChybyDruhy', 'cestaDopravaPlatba', 'cestaProdukty', 'cestaVelikosti'].forEach(id => {
       document.getElementById(id).innerHTML = `<div class="empty">Přehled se nepodařilo načíst: ${escH(e.message)}</div>`;
     });
     return;
@@ -9226,6 +9231,8 @@ async function loadCesta() {
             <div class="trychtyr-hodnota">${cisloCs(k.pocet)} <small>· ${k.z_prvniho === null ? '—' : k.z_prvniho.toLocaleString('cs-CZ') + ' %'} · dříve ${cisloCs(k.pocet_predchozi)} ${zmenaCesty(k.pocet, k.pocet_predchozi)}</small></div>
           </div>${odchod}`;
       }).join('');
+
+  vykreslitOdchodyCesty(data);
 
   // chyby
   const celkemChyb = data.chyby_druhy.reduce((s, r) => s + r.pocet, 0);
@@ -9265,6 +9272,34 @@ async function loadCesta() {
   vyber.value = [...vyber.options].some(o => o.value === puvodni) ? puvodni : '*';
   vykreslitProduktyCesty();
   vykreslitVelikostiCesty();
+}
+// Kde lidé s košíkem odešli (lib/cestaZakaznika.js sestavitOdchody): postřehy v běžné řeči a tabulka po krocích
+function vykreslitOdchodyCesty(data) {
+  const el = document.getElementById('cestaOdchody');
+  const o = data.odchody;
+  if (!o || !o.celkem) {
+    el.innerHTML = `<div class="empty">Za toto období nikdo neodešel s plným košíkem${data.odchody_predchozi ? ` (předchozí období ${cisloCs(data.odchody_predchozi)} lidí)` : ''} 🎉</div>`;
+    return;
+  }
+  const upozorneni = o.malo_dat
+    ? `<p class="report-pozn" style="margin:0 0 8px">⚠️ Zatím je to jen málo lidí (${cisloCs(o.celkem)}) – berte to jako náznak, ne jako jistotu. Spolehlivější obrázek dá delší období.</p>`
+    : '';
+  const postrehy = `<ul style="margin:0 0 12px;padding-left:20px;line-height:1.5">${o.postrehy.map(t => `<li>${escH(t)}</li>`).join('')}</ul>`;
+  const srovnani = `<p class="report-pozn" style="margin:0 0 8px">Lidí s nedokončeným košíkem: ${cisloCs(o.celkem)} · předchozí období ${cisloCs(data.odchody_predchozi)} ${zmenaCesty(o.celkem, data.odchody_predchozi, true)}</p>`;
+  const tabulka = tabulkaNavstevnosti(o.skupiny.filter(s => s.pocet), [
+    { nazev: 'Kde odešli', hodnota: r => `<strong>${escH(r.nazev)}</strong><br><span style="color:var(--text-light)">${escH(r.vysvetleni)}</span>` },
+    { nazev: 'Lidí', hodnota: r => `${cisloCs(r.pocet)}${r.dosli ? `<br><small style="color:var(--text-light)">${procentoCs(r.pocet, r.dosli)} z těch, kdo sem došli</small>` : ''}` },
+    { nazev: 'Průměrný košík', hodnota: r => r.kosik_prumer === null ? '—' : kc(r.kosik_prumer) },
+    { nazev: 'Doprava', hodnota: r => r.dopravy.length
+      ? r.dopravy.map(d => `${escH(d.nazev)}${d.cena !== null ? ` (${d.cena ? kc(d.cena) : 'zdarma'})` : ''}: ${cisloCs(d.pocet)}`).join('<br>')
+      : '—' },
+    { nazev: 'Platili by dopravu', hodnota: r => r.pod_zdarma === null ? '—'
+      : r.pod_zdarma ? `${cisloCs(r.pod_zdarma)}<br><small style="color:var(--text-light)">do zdarma chybělo ⌀ ${kc(r.chybelo_prumer)}</small>` : '0' },
+    { nazev: 'Narazili na chybu', hodnota: r => r.s_chybou
+      ? `<span class="stat-red">${cisloCs(r.s_chybou)}</span><br><small style="color:var(--text-light)">${r.chyby.map(c => `${escH(c.nazev)} (${cisloCs(c.pocet)})`).join(', ')}</small>`
+      : '0' }
+  ], '');
+  el.innerHTML = upozorneni + postrehy + srovnani + tabulka;
 }
 function vykreslitProduktyCesty() {
   if (!cestaData) return;

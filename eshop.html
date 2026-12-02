@@ -1687,6 +1687,21 @@ document.addEventListener('DOMContentLoaded', () => {
   if (window.dkUdalost) frontaHlaseni.splice(0).forEach(([u, d]) => hlasit(u, d));
 });
 const hodnotaKosiku = () => kosik.reduce((s, i) => s + Number(i.cena) * Number(i.pocet), 0);
+// Zákazník v 1. kroku změnil dopravu nebo platbu (Reporty -> Cesta k objednávce:
+// kde lidé s košíkem odešli a jakou dopravu měli zvolenou). Jen změna od zákazníka,
+// nejvýš 10 hlášení za načtení stránky.
+let pocetHlaseniDopravy = 0;
+function hlasitZmenuDopravy() {
+  if (pocetHlaseniDopravy >= 10) return;
+  pocetHlaseniDopravy++;
+  hlasit('doprava', { doprava: zvolenaDoprava(), platba: zvolenaPlatba(), hodnota: hodnotaKosiku() });
+}
+document.addEventListener('DOMContentLoaded', () => {
+  ['chDoprava', 'chPlatba'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', hlasitZmenuDopravy);
+  });
+});
 // Chyby skriptu na stránce (nejvýš 3 za načtení; cizí skripty bez podrobností se vynechají)
 (function hlasitChybySkriptu() {
   let pocet = 0;

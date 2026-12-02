@@ -102,6 +102,66 @@ test('trychtýř: kdo došel dál, prošel i předchozími kroky; úbytek, nejv�
   assert.equal(prazdny.kroky[0].z_prvniho, null);
 });
 
+const DOPRAVA_ODCHODY = {
+  zdarmaOd: 2000,
+  ceny: { zasilkovna: 79, ceska_posta: 89, osobni_odber: 0 },
+  nazvy: { zasilkovna: 'Zásilkovna', ceska_posta: 'Česká pošta', osobni_odber: 'Osobní odběr' },
+  vzdyZdarma: ['osobni_odber']
+};
+
+test('odchody s košíkem: skupiny po krocích, doprava pod hranicí zdarma, chyby a postřehy v běžné řeči', () => {
+  const radky = [
+    { uroven: 3, hodnota: 1290, chyby: [] },
+    { uroven: 3, hodnota: 990, chyby: [] },
+    { uroven: 5, doprava: 'zasilkovna', platba: 'prevod', hodnota: 1500, chyby: ['vydejni_misto'] },
+    { uroven: 5, doprava: 'zasilkovna', platba: 'dobirka', hodnota: 1800, chyby: [] },
+    { uroven: 5, doprava: 'osobni_odber', platba: 'na_prodejne', hodnota: 1000, chyby: [] }, // osobní odběr je vždy zdarma
+    { uroven: 6, doprava: 'ceska_posta', platba: 'prevod', hodnota: 2500, chyby: ['validace', 'validace'] },
+    { uroven: 8, doprava: 'zasilkovna', platba: 'prevod', hodnota: 1290, chyby: ['server'] }
+  ];
+  const o = cesta.sestavitOdchody(radky, DOPRAVA_ODCHODY, { kosik: 30, krok1: 10, krok2: 4 });
+  assert.equal(o.celkem, 7);
+  assert.equal(o.malo_dat, true);
+  assert.deepEqual(o.skupiny.map(s => [s.klic, s.pocet]), [['kosik', 2], ['kosik_otevren', 0], ['krok1', 3], ['krok2', 1], ['krok3', 0], ['odeslano', 1]]);
+  const kosik = o.skupiny[0];
+  assert.deepEqual([kosik.dosli, kosik.kosik_prumer, kosik.dopravy, kosik.pod_zdarma, kosik.chybelo_prumer], [30, 1140, [], null, null]);
+  const k1 = o.skupiny.find(s => s.klic === 'krok1');
+  assert.deepEqual([k1.dosli, k1.kosik_prumer, k1.s_chybou, k1.pod_zdarma, k1.chybelo_prumer], [10, 1433, 1, 2, 350]);
+  assert.deepEqual(k1.dopravy, [
+    { kod: 'zasilkovna', nazev: 'Zásilkovna', cena: 79, pocet: 2 },
+    { kod: 'osobni_odber', nazev: 'Osobní odběr', cena: 0, pocet: 1 }
+  ]);
+  assert.deepEqual(k1.chyby, [{ druh: 'vydejni_misto', nazev: 'Výdejní místo', pocet: 1 }]);
+  // stejný druh chyby u jednoho člověka se počítá jednou; nad hranicí zdarma dopravu neplatí
+  const k2 = o.skupiny.find(s => s.klic === 'krok2');
+  assert.deepEqual([k2.chyby[0].pocet, k2.pod_zdarma, k2.chybelo_prumer], [1, 0, null]);
+  assert.deepEqual(o.postrehy, [
+    'Nejčastěji: odešli u výběru dopravy a platby (3 lidé z 7).',
+    'U výběru dopravy a platby odešli 3 lidé z 10, kteří se k němu dostali (30 %). 2 z nich by platili dopravu – do dopravy zdarma jim chybělo průměrně 350 Kč. Jeden z nich narazil na chybu (výdejní místo).',
+    '3 lidé z 7 před odchodem narazili na chybu – podrobnosti jsou v tabulce chyb níže.',
+    'Pozor: 1 člověk objednávku odeslal, ale nevznikla.'
+  ]);
+});
+
+test('odchody s košíkem: bez dat, doprava zdarma vypnutá, nikdo neodešel u dopravy', () => {
+  const prazdne = cesta.sestavitOdchody([], DOPRAVA_ODCHODY, {});
+  assert.deepEqual([prazdne.celkem, prazdne.postrehy, prazdne.malo_dat], [0, [], true]);
+  // bez hranice dopravy zdarma se "chybělo do zdarma" nepočítá
+  const bezZdarma = cesta.sestavitOdchody([{ uroven: 5, doprava: 'zasilkovna', hodnota: 900, chyby: [] }], { ...DOPRAVA_ODCHODY, zdarmaOd: null }, { krok1: 1 });
+  assert.deepEqual([bezZdarma.skupiny[2].pod_zdarma, bezZdarma.skupiny[2].chybelo_prumer], [0, null]);
+  // všichni s dopravou zdarma: doprava je podle všeho neodradila
+  const zdarma = cesta.sestavitOdchody([{ uroven: 5, doprava: 'zasilkovna', hodnota: 2400, chyby: [] }, { uroven: 5, doprava: 'zasilkovna', hodnota: 2100, chyby: [] }], DOPRAVA_ODCHODY, { krok1: 2 });
+  assert.match(zdarma.postrehy[1], /odešli 2 lidé z 2, .*Dopravu zdarma už měli/);
+  assert.equal(zdarma.postrehy[2], 'Nikdo z nich před odchodem nenarazil na chybu e-shopu.');
+  // k dopravě došli, ale odešli až později
+  const dal = cesta.sestavitOdchody(Array.from({ length: 12 }, () => ({ uroven: 6, doprava: 'zasilkovna', hodnota: 1000, chyby: [] })), DOPRAVA_ODCHODY, { krok1: 12 });
+  assert.equal(dal.malo_dat, false);
+  assert.match(dal.postrehy[1], /^U výběru dopravy a platby nikdo neodešel \(došlo k němu 12 lidí\)/);
+  // událost "doprava" posílá prohlížeč při změně dopravy nebo platby
+  assert.deepEqual(Object.values(cesta.normalizovatUdalost({ udalost: 'doprava', doprava: 'zasilkovna', platba: 'dobirka', hodnota: 1290 }))
+    .filter(v => v !== null), ['doprava', 'zasilkovna', 'dobirka', 1290]);
+});
+
 test('výkon bot: přidání do košíku, konverze a upozornění "hodně zobrazení, málo prodejů"', () => {
   const r = cesta.sestavitProdukty([
     { produkt: 'hit', zobrazeni: 100, kosik: 30, prodano: 12, objednavky: 10 },
@@ -168,6 +228,9 @@ test('e-shop: hlásí velikost, košík, kroky, odeslání a chyby; dokončení 
   assert.match(vytahnout(ESHOP, 'uplatnitPromoEshop'), /druh: 'promo'/);
   assert.match(vytahnout(ESHOP, 'nacistNastaveniDopravy'), /druh: 'doprava'/);
   assert.match(vytahnout(ESHOP, 'nacistProdukty'), /druh: 'katalog'/);
+  // změna dopravy nebo platby zákazníkem (ne programová změna), nejvýš 10× za načtení
+  assert.match(vytahnout(ESHOP, 'hlasitZmenuDopravy'), /if \(pocetHlaseniDopravy >= 10\) return;[\s\S]*hlasit\('doprava', \{ doprava: zvolenaDoprava\(\), platba: zvolenaPlatba\(\), hodnota: hodnotaKosiku\(\) \}\)/);
+  assert.match(ESHOP, /\['chDoprava', 'chPlatba'\]\.forEach\(id => \{[\s\S]{0,120}addEventListener\('change', hlasitZmenuDopravy\)/);
 });
 
 test('e-shop: poškozený uložený košík ani zakázané úložiště stránku neshodí', () => {
@@ -199,7 +262,7 @@ test('e-shop: vyprodané zboží při odeslání košík srovná se skladem', ()
 test('admin: záložka Cesta k objednávce v Reportech a v menu', () => {
   const reporty = ADMIN.slice(ADMIN.indexOf('id="page-reporty"'), ADMIN.indexOf('id="page-ucetnictvi"'));
   assert.match(reporty, /data-cil="cesta"[^>]*>Cesta k objednávce<\/button>/);
-  assert.match(reporty, /data-pohled="cesta"[\s\S]*id="cestaTrychtyr"[\s\S]*id="cestaKontrola"[\s\S]*id="cestaChyby"[\s\S]*id="cestaProdukty"[\s\S]*id="cestaVelikosti"/);
+  assert.match(reporty, /data-pohled="cesta"[\s\S]*id="cestaTrychtyr"[\s\S]*id="cestaOdchody"[\s\S]*id="cestaKontrola"[\s\S]*id="cestaChyby"[\s\S]*id="cestaProdukty"[\s\S]*id="cestaVelikosti"/);
   assert.match(ADMIN, /showPage\('reporty',this,'cesta'\)"><span class="nav-text">Cesta k objednávce<\/span>/);
   assert.match(vytahnout(ADMIN, 'loadReporty'), /loadCesta\(\);/);
 });
@@ -220,13 +283,18 @@ test('admin: přehled cesty vykreslí trychtýř, srovnání, chyby, boty a veli
   const konst = ADMIN.match(/const cisloCs = [^\n]*/)[0];
   const procento = ADMIN.match(/const procentoCs = [^\n]*/)[0];
   vm.runInContext(['let cestaObdobi = "7"; let cestaPozadavek = 0; let cestaData = null;', konst, procento,
-    ...['escH', 'escAttr', 'isoDatum', 'rozsahNavstevnosti', 'tabulkaNavstevnosti', 'zmenaCesty', 'loadCesta', 'vykreslitProduktyCesty', 'vykreslitVelikostiCesty', 'nactiKontroluObjednavek'].map(n => vytahnout(ADMIN, n))].join('\n'), sandbox);
+    ...['escH', 'escAttr', 'isoDatum', 'rozsahNavstevnosti', 'tabulkaNavstevnosti', 'zmenaCesty', 'loadCesta', 'vykreslitOdchodyCesty', 'vykreslitProduktyCesty', 'vykreslitVelikostiCesty', 'nactiKontroluObjednavek'].map(n => vytahnout(ADMIN, n))].join('\n'), sandbox);
   const [od, doDne] = vm.runInContext('rozsahNavstevnosti("7")', sandbox);
   const pocty = cesta.poctyZUrovni([{ uroven: 1, pocet: 60 }, { uroven: 2, pocet: 25 }, { uroven: 3, pocet: 8 }, { uroven: 7, pocet: 2 }, { uroven: 9, pocet: 5 }]);
   const pred = cesta.poctyZUrovni([{ uroven: 1, pocet: 50 }, { uroven: 9, pocet: 4 }]);
   sandbox.odpoved = {
     od, do: doDne, predchozi: cesta.predchoziObdobi(od, doDne),
     trychtyr: cesta.sestavitTrychtyr(pocty, pred), trychtyr_predchozi: cesta.sestavitTrychtyr(pred),
+    odchody: cesta.sestavitOdchody([
+      { uroven: 3, hodnota: 1290, chyby: [] },
+      { uroven: 5, doprava: 'zasilkovna', hodnota: 1500, chyby: ['vydejni_misto'] }
+    ], { ...DOPRAVA_ODCHODY, nazvy: { zasilkovna: PAYLOAD } }, pocty),
+    odchody_predchozi: 1,
     objednavky: { pocet: 5, trzba: 6450 },
     produkty: cesta.sestavitProdukty([
       { produkt: 'froddo', znacka: 'Froddo', nazev: PAYLOAD, zobrazeni: 30, kosik: 9, prodano: 4, objednavky: 4 },
@@ -254,6 +322,15 @@ test('admin: přehled cesty vykreslí trychtýř, srovnání, chyby, boty a veli
   assert.equal(prvky.cestaStatNedokonceno.textContent, `${cs(66.7)} %`);
   assert.equal((prvky.cestaTrychtyr.innerHTML.match(/class="trychtyr-radek"/g) || []).length, cesta.KROKY.length);
   assert.match(prvky.cestaNejvetsiOdchod.innerHTML, /„Přidali do košíku“/);
+  // odchody s košíkem: upozornění na málo dat, postřehy, tabulka jen s neprázdnými kroky, escapovaně
+  const odchody = prvky.cestaOdchody.innerHTML;
+  assert.match(odchody, /⚠️ Zatím je to jen málo lidí \(2\)/);
+  assert.match(odchody, /<li>Nejčastěji: přidali do košíku, ale košík už neotevřeli \(1 člověk z 2\)\.<\/li>/);
+  assert.match(odchody, /Lidí s nedokončeným košíkem: 2 · předchozí období 1 <span class="zmena-minus">▲ \+100 %<\/span>/);
+  assert.equal((odchody.match(/<tr>/g) || []).length, 3); // hlavička + 2 kroky
+  assert.match(odchody, /do zdarma chybělo ⌀ 500 Kč/);
+  assert.match(odchody, /Výdejní místo \(1\)/);
+  assert.ok(!odchody.includes(PAYLOAD) && odchody.includes('&lt;img'));
   assert.match(prvky.cestaChybyDruhy.innerHTML, /▲ \+200 %/);
   assert.match(prvky.cestaChybyDruhy.innerHTML, /zmena-minus/); // víc chyb = špatně
   assert.ok(!prvky.cestaChyby.innerHTML.includes(PAYLOAD) && prvky.cestaChyby.innerHTML.includes('&lt;img'));
@@ -329,9 +406,11 @@ test('API proti PostgreSQL: události, zápis objednávky serverem, přehled ces
       // B: košík, údaje, chyba ve formuláři, odchod
       await stranka({ stranka: '/eshop.html', produkt: 'froddo-classic' }, IPHONE, '10.0.0.2');
       await udalost({ udalost: 'kosik', produkt: 'froddo-classic', produkt_id: 1, velikost: '27', hodnota: 1290 }, IPHONE, '10.0.0.2');
-      await udalost({ udalost: 'krok', krok: 1, doprava: 'zasilkovna', platba: 'prevod' }, IPHONE, '10.0.0.2');
-      await udalost({ udalost: 'krok', krok: 2, doprava: 'zasilkovna', platba: 'prevod' }, IPHONE, '10.0.0.2');
-      await udalost({ udalost: 'chyba', druh: 'validace', krok: 2, doprava: 'zasilkovna', platba: 'prevod', text: 'Zadejte prosím platné telefonní číslo (zadáno 777 123 456)' }, IPHONE, '10.0.0.2');
+      await udalost({ udalost: 'krok', krok: 1, doprava: 'zasilkovna', platba: 'prevod', hodnota: 1290 }, IPHONE, '10.0.0.2');
+      await udalost({ udalost: 'doprava', doprava: 'ceska_posta', platba: 'dobirka', hodnota: 1290 }, IPHONE, '10.0.0.2');
+      await new Promise(res => setTimeout(res, 30)); // pořadí podle času: poslední zvolená doprava
+      await udalost({ udalost: 'krok', krok: 2, doprava: 'ceska_posta', platba: 'dobirka' }, IPHONE, '10.0.0.2');
+      await udalost({ udalost: 'chyba', druh: 'validace', krok: 2, doprava: 'ceska_posta', platba: 'dobirka', text: 'Zadejte prosím platné telefonní číslo (zadáno 777 123 456)' }, IPHONE, '10.0.0.2');
       // C: jen e-shop; D: e-shop a odmítnutá objednávka (vyprodáno)
       await stranka({ stranka: '/eshop.html' }, CHROME, '10.0.0.3');
       await stranka({ stranka: '/kategorie/' }, CHROME, '10.0.0.4');
@@ -346,10 +425,10 @@ test('API proti PostgreSQL: události, zápis objednávky serverem, přehled ces
       // včerejšek pro srovnání s předchozím obdobím
       await pool.query(`INSERT INTO navstevy (den, stranka, zarizeni, navstevnik) VALUES ((NOW() AT TIME ZONE 'Europe/Prague')::date - 1, '/eshop.html', 'pocitac', 'vcera')`);
 
-      for (let i = 0; i < 100 && await pocet() < 13; i++) await new Promise(res => setTimeout(res, 20));
+      for (let i = 0; i < 100 && await pocet() < 14; i++) await new Promise(res => setTimeout(res, 20));
       await new Promise(res => setTimeout(res, 100));
       const ulozene = (await pool.query('SELECT * FROM eshop_udalosti ORDER BY id')).rows;
-      assert.equal(ulozene.length, 13);
+      assert.equal(ulozene.length, 14);
       assert.ok(!JSON.stringify(ulozene).includes('10.0.0'));
       assert.ok(!JSON.stringify(ulozene).includes('example.com'));
       assert.ok(!JSON.stringify(ulozene).includes('Nováková'));
@@ -380,7 +459,14 @@ test('API proti PostgreSQL: události, zápis objednávky serverem, přehled ces
         [['*', 1, 2, 1], ['zimni', 1, 2, 1]]);
       assert.deepEqual(d.chyby_druhy.map(c => [c.chyba_druh, c.pocet]).sort(), [['sklad', 1], ['validace', 1]]);
       assert.equal(d.chyby_druhy.find(c => c.chyba_druh === 'sklad').nazev, 'Zboží mezitím vyprodané');
-      assert.deepEqual(d.doprava_platba.map(x => [x.doprava_nazev, x.platba_nazev, x.odeslali, x.dokonceno, x.chyby]), [['Zásilkovna', 'Převodem (QR)', 1, 1, 2]]);
+      assert.deepEqual(d.doprava_platba.map(x => [x.doprava_nazev, x.platba_nazev, x.odeslali, x.dokonceno, x.chyby]), [['Zásilkovna', 'Převodem (QR)', 1, 1, 1], ['Česká pošta', 'Dobírka', 0, 0, 1]]);
+      // odchody s košíkem: B došel k údajům, naposledy zvolil Českou poštu na dobírku, narazil na chybu
+      assert.equal(d.odchody.celkem, 1);
+      const k2 = d.odchody.skupiny.find(s => s.klic === 'krok2');
+      assert.deepEqual([k2.pocet, k2.dosli, k2.kosik_prumer, k2.s_chybou, k2.pod_zdarma], [1, 2, 1290, 1, 1]);
+      assert.deepEqual(k2.dopravy, [{ kod: 'ceska_posta', nazev: 'Česká pošta', cena: 89, pocet: 1 }]);
+      assert.equal(k2.chybelo_prumer, 710);
+      assert.equal(d.odchody_predchozi, 0);
       assert.deepEqual(d.kategorie.map(k => k.slug), ['zimni']);
 
       const k = await (await fetch(`${url}/kontrola`, { headers: H })).json();

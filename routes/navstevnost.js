@@ -272,7 +272,7 @@ const NAZVY_PLATEB = { prevod: 'Převodem (QR)', dobirka: 'Dobírka', na_prodejn
 
 async function cestaZaObdobi(od, doDne) {
   const p = [od, doDne];
-  const [urovne, obj, produkty, velikosti, prodaneVelikosti, chybyDruh, chybyTexty, dopravaPlatba] = await Promise.all([
+  const [urovne, obj, produkty, velikosti, prodaneVelikosti, chybyDruh, chybyTexty, dopravaPlatba, odchody] = await Promise.all([
     // nejdál dosažený krok každého návštěvníka (za den), čísla = pořadí v cesta.KROKY
     pool.query(`
       WITH n AS (
@@ -359,7 +359,24 @@ async function cestaZaObdobi(od, doDne) {
         COUNT(*) FILTER (WHERE udalost = 'chyba')::int AS chyby
       FROM eshop_udalosti
       WHERE den BETWEEN $1 AND $2 AND doprava IS NOT NULL AND udalost IN ('odeslano', 'objednavka', 'chyba')
-      GROUP BY doprava, platba ORDER BY odeslali DESC, dokonceno DESC`, p)
+      GROUP BY doprava, platba ORDER BY odeslali DESC, dokonceno DESC`, p),
+    // kdo přidal do košíku a nedokončil: nejdál dosažený krok, naposledy zvolená
+    // doprava a platba, poslední známá hodnota košíku a druhy chyb (za den)
+    pool.query(`
+      WITH u AS (
+        SELECT den, navstevnik,
+          MAX(CASE udalost WHEN 'objednavka' THEN 9 WHEN 'odeslano' THEN 8 WHEN 'krok' THEN 4 + krok
+                           WHEN 'kosik_otevren' THEN 4 WHEN 'kosik' THEN 3 WHEN 'velikost' THEN 2 ELSE 1 END) AS uroven,
+          (array_agg(doprava ORDER BY cas DESC) FILTER (WHERE doprava IS NOT NULL))[1] AS doprava,
+          (array_agg(platba ORDER BY cas DESC) FILTER (WHERE platba IS NOT NULL))[1] AS platba,
+          COALESCE(
+            (array_agg(hodnota ORDER BY cas DESC) FILTER (WHERE hodnota IS NOT NULL AND udalost IN ('kosik_otevren', 'krok', 'doprava', 'odeslano')))[1],
+            SUM(hodnota) FILTER (WHERE udalost = 'kosik')
+          )::int AS hodnota,
+          array_remove(array_agg(DISTINCT chyba_druh), NULL) AS chyby
+        FROM eshop_udalosti WHERE den BETWEEN $1 AND $2 GROUP BY den, navstevnik
+      )
+      SELECT uroven, doprava, platba, hodnota, chyby FROM u WHERE uroven BETWEEN 3 AND 8`, p)
   ]);
 
   const velMapa = new Map();
@@ -379,7 +396,8 @@ async function cestaZaObdobi(od, doDne) {
     velikosti: [...velMapa.values()].filter(r => r.velikost),
     chyby_druhy: chybyDruh.rows,
     chyby: chybyTexty.rows,
-    doprava_platba: dopravaPlatba.rows
+    doprava_platba: dopravaPlatba.rows,
+    odchody: odchody.rows
   };
 }
 
@@ -389,12 +407,21 @@ router.get('/cesta', vyzadovatAdmina, async (req, res) => {
   if (obdobi.chyba) return res.status(400).json({ chyba: obdobi.chyba });
   const pred = cesta.predchoziObdobi(obdobi.od, obdobi.do);
   try {
-    const { METODY } = require('../lib/doprava');
-    const [a, b, kategorie] = await Promise.all([
+    const { METODY, nacistNastaveniDopravy } = require('../lib/doprava');
+    const [a, b, kategorie, nastaveniDopravy] = await Promise.all([
       cestaZaObdobi(obdobi.od, obdobi.do),
       cestaZaObdobi(pred.od, pred.do),
-      pool.query('SELECT slug, nazev, poradi FROM kategorie ORDER BY poradi, nazev').catch(() => ({ rows: [] }))
+      pool.query('SELECT slug, nazev, poradi FROM kategorie ORDER BY poradi, nazev').catch(() => ({ rows: [] })),
+      nacistNastaveniDopravy(pool)
     ]);
+    // Odchody s košíkem: doprava podle dnešního nastavení (ceny a doprava zdarma)
+    const kody = Object.keys(METODY);
+    const udajeDopravy = {
+      zdarmaOd: nastaveniDopravy.zdarmaOd,
+      ceny: Object.fromEntries(kody.map(k => [k, METODY[k].vzdyZdarma ? 0 : ((nastaveniDopravy.metody[k] || {}).cena ?? null)])),
+      nazvy: Object.fromEntries(kody.map(k => [k, METODY[k].nazev])),
+      vzdyZdarma: kody.filter(k => METODY[k].vzdyZdarma)
+    };
     const predProdukty = new Map(b.produkty.map(r => [r.produkt, r]));
     const predVelikosti = new Map(b.velikosti.map(r => [r.kategorie + '\u0000' + r.velikost, r]));
     const predChyby = new Map(b.chyby_druhy.map(r => [r.chyba_druh, r]));
@@ -404,6 +431,8 @@ router.get('/cesta', vyzadovatAdmina, async (req, res) => {
       predchozi: pred,
       trychtyr: cesta.sestavitTrychtyr(a.pocty, b.pocty),
       trychtyr_predchozi: cesta.sestavitTrychtyr(b.pocty),
+      odchody: cesta.sestavitOdchody(a.odchody, udajeDopravy, a.pocty),
+      odchody_predchozi: b.odchody.length,
       objednavky: a.objednavky,
       objednavky_predchozi: b.objednavky,
       produkty: cesta.sestavitProdukty(a.produkty).map(r => {
