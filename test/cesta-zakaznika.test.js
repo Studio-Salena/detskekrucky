@@ -391,6 +391,15 @@ test('API proti PostgreSQL: události, zápis objednávky serverem, přehled ces
       assert.ok(najit(process.env.RESEND_API_KEY ? 'E-maily' : 'E-maily', process.env.RESEND_API_KEY ? 'ok' : 'chyba'));
       assert.ok(najit('Chyby za 24 hodin', 'ok')); // sklad a validace nejsou technické chyby
       assert.ok(najit('Poslední objednávka', 'info'));
+
+      // stromeček (QR kód na náměstí): celkem od začátku měření, po dnech, dnešek zvlášť
+      await pool.query(`INSERT INTO navstevy (den, stranka, zarizeni, navstevnik) VALUES
+        ('2026-12-01', '/stromecek/', 'mobil', 'a'), ('2026-12-01', '/stromecek/', 'mobil', 'a'), ('2026-12-01', '/stromecek/', 'mobil', 'b'),
+        ((NOW() AT TIME ZONE 'Europe/Prague')::date, '/stromecek/', 'mobil', 'a')`);
+      assert.equal((await fetch(`${url}/stromecek`)).status, 403);
+      const st = await (await fetch(`${url}/stromecek`, { headers: H })).json();
+      assert.deepEqual([st.od, st.lide, st.otevreno, st.dnes.lide, st.dnes.otevreno], ['2026-12-01', 3, 4, 1, 1]);
+      assert.deepEqual(st.dny[0], { den: '2026-12-01', lide: 2, otevreno: 3 });
     } finally {
       server.close();
     }

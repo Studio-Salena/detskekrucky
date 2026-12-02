@@ -161,13 +161,18 @@ test('admin: přehled vykreslí čísla, konverzi, graf s nulovými dny a escapo
       querySelectorAll: () => []
     },
     adminFetch: async url => {
+      if (url.endsWith('/navstevnost/stromecek')) return { ok: true, json: async () => sandbox.stromecek };
       sandbox.volano = url;
       return { ok: true, json: async () => sandbox.odpoved };
     }
   };
+  sandbox.stromecek = {
+    od: '2026-12-01', lide: 1350, otevreno: 1500, dnes: { den: '2026-12-02', lide: 1, otevreno: 2 },
+    dny: [{ den: '2026-12-01', lide: 250, otevreno: 300 }, { den: '2026-12-02', lide: 1100, otevreno: 1200 }]
+  };
   vm.createContext(sandbox);
   const konst = ADMIN.match(/const cisloCs = [^\n]*/)[0];
-  vm.runInContext(['let navObdobi = "7"; let navPozadavek = 0;', konst, ...['escH', 'isoDatum', 'rozsahNavstevnosti', 'tabulkaNavstevnosti', 'loadNavstevnost'].map(n => vytahnout(ADMIN, n))].join('\n'), sandbox);
+  vm.runInContext(['let navObdobi = "7"; let navPozadavek = 0;', konst, ...['escH', 'isoDatum', 'rozsahNavstevnosti', 'tabulkaNavstevnosti', 'loadNavstevnost', 'loadStromecek'].map(n => vytahnout(ADMIN, n))].join('\n'), sandbox);
   const [od, doDne] = vm.runInContext('rozsahNavstevnosti("7")', sandbox);
   sandbox.odpoved = {
     souhrn: { zobrazeni: 1500, zobrazeni_bot: 40, navstevnici: 600, navstevnici_eshop: 200, objednavky: 5 },
@@ -195,6 +200,15 @@ test('admin: přehled vykreslí čísla, konverzi, graf s nulovými dny a escapo
   assert.equal(prvky.navStromecek.style.display, '');
   assert.equal(prvky.navStromecekLide.textContent, `${cisloCs(1100)} lidí`);
   assert.ok(prvky.navStromecekSub.textContent.startsWith(`${cisloCs(1200)}× otevřeno`));
+  // celkem od spuštění měření a po dnech (nejnovější první)
+  await new Promise(res => setImmediate(res));
+  assert.ok(prvky.navStromecekCelkem.innerHTML.includes(`Celkem od 1. 12.: ${cisloCs(1350)} lidí, ${cisloCs(1500)}× otevřeno`));
+  assert.match(prvky.navStromecekCelkem.innerHTML, /dnes 1 člověk/);
+  assert.equal(prvky.navStromecekDny.textContent, 'Po dnech: 2. 12. 1100 · 1. 12. 250');
+  // karta na Přehledu
+  assert.equal(prvky.prehledStromecek.hidden, false);
+  assert.equal(prvky.prehledStromecekLide.textContent, `${cisloCs(1350)} lidí celkem`);
+  assert.equal(prvky.prehledStromecekSub.textContent, `${cisloCs(1500)}× otevřeno od 1. 12. · dnes 1 člověk (2×)`);
 });
 
 test('API proti PostgreSQL: záznam bez IP, roboti a spam pryč, přehled za období, admin ochrana', { skip: preskocit }, async () => {

@@ -239,6 +239,28 @@ router.get('/prehled', vyzadovatAdmina, async (req, res) => {
   }
 });
 
+// Admin: stránka z QR kódu u vánočního stromečku za celou dobu měření, po dnech.
+// lidé = unikátní za den (kdo QR načte dvakrát za den, počítá se jednou), celkem = součet dnů.
+router.get('/stromecek', vyzadovatAdmina, async (req, res) => {
+  try {
+    const dny = (await pool.query(`
+      SELECT to_char(den, 'YYYY-MM-DD') AS den, COUNT(DISTINCT navstevnik)::int AS lide, COUNT(*)::int AS otevreno
+      FROM navstevy WHERE stranka = '/stromecek/' AND produkt IS NULL
+      GROUP BY den ORDER BY den`)).rows;
+    const dnes = dnesPraha();
+    res.json({
+      od: dny.length ? dny[0].den : null,
+      lide: dny.reduce((s, d) => s + d.lide, 0),
+      otevreno: dny.reduce((s, d) => s + d.otevreno, 0),
+      dnes: dny.find(d => d.den === dnes) || { den: dnes, lide: 0, otevreno: 0 },
+      dny
+    });
+  } catch (e) {
+    console.error('Stromeček - přehled selhal:', e.message);
+    res.status(500).json({ chyba: 'Přehled stromečku se nepodařilo načíst.' });
+  }
+});
+
 // --- Cesta k objednávce (admin Reporty -> Cesta k objednávce) ---
 
 const DEN_PRAHA = sloupec => `(${sloupec}::timestamptz AT TIME ZONE 'Europe/Prague')::date BETWEEN $1 AND $2`;
@@ -277,8 +299,10 @@ async function cestaZaObdobi(od, doDne) {
         SELECT produkt, COUNT(DISTINCT (den, navstevnik))::int AS zobrazeni
         FROM navstevy WHERE den BETWEEN $1 AND $2 AND produkt IS NOT NULL GROUP BY produkt
       ), k AS (
-        SELECT produkt, COUNT(DISTINCT (den, navstevnik))::int AS kosik, COUNT(*)::int AS pridani
-        FROM eshop_udalosti WHERE den BETWEEN $1 AND $2 AND udalost = 'kosik' AND produkt IS NOT NULL GROUP BY produkt
+        SELECT produkt, COUNT(DISTINCT (den, navstevnik)) FILTER (WHERE udalost = 'kosik')::int AS kosik,
+          COUNT(*) FILTER (WHERE udalost = 'kosik')::int AS pridani,
+          COUNT(DISTINCT (den, navstevnik)) FILTER (WHERE udalost = 'rezervace')::int AS rezervace
+        FROM eshop_udalosti WHERE den BETWEEN $1 AND $2 AND udalost IN ('kosik', 'rezervace') AND produkt IS NOT NULL GROUP BY produkt
       ), pr AS (
         SELECT m.slug AS produkt, SUM(op.pocet)::int AS prodano, COUNT(DISTINCT o.id)::int AS objednavky
         FROM objednavky o
@@ -289,7 +313,7 @@ async function cestaZaObdobi(od, doDne) {
         GROUP BY m.slug
       )
       SELECT produkt, m.znacka, m.nazev, m.kategorie,
-        COALESCE(zobrazeni, 0) AS zobrazeni, COALESCE(kosik, 0) AS kosik, COALESCE(pridani, 0) AS pridani,
+        COALESCE(zobrazeni, 0) AS zobrazeni, COALESCE(kosik, 0) AS kosik, COALESCE(pridani, 0) AS pridani, COALESCE(rezervace, 0) AS rezervace,
         COALESCE(prodano, 0) AS prodano, COALESCE(objednavky, 0) AS objednavky
       FROM z FULL JOIN k USING (produkt) FULL JOIN pr USING (produkt)
       LEFT JOIN modely m ON m.slug = produkt

@@ -642,6 +642,10 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         </button>
       </div>
 
+      <button type="button" class="stat-card stat-odkaz" id="prehledStromecek" hidden onclick="showPage('reporty',null,'navstevnost')" style="width:100%;text-align:left;margin-bottom:16px">
+        <span class="stat-label">🎄 Stromeček – kolik lidí načetlo QR kód na náměstí</span><span class="stat-value" id="prehledStromecekLide"></span><span class="stat-sub" id="prehledStromecekSub"></span>
+      </button>
+
       <div class="table-wrap">
         <div class="table-header"><h3>🔔 Co vyžaduje pozornost</h3></div>
         <div id="prehledPozornost"><div class="loading">Načítám...</div></div>
@@ -1179,6 +1183,8 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
           <div class="stat-label">🎄 Stromeček – načtený QR kód na náměstí</div>
           <div class="stat-value" id="navStromecekLide">0</div>
           <div class="stat-sub" id="navStromecekSub"></div>
+          <div class="stat-sub" id="navStromecekCelkem" style="margin-top:8px"></div>
+          <div class="stat-sub" id="navStromecekDny" style="margin-top:4px"></div>
         </div>
         <div class="chart-wrap no-print">
           <div class="chart-title" id="navGrafNadpis">📈 Návštěvníci po dnech</div>
@@ -2748,6 +2754,7 @@ function pocetSlovy(n, [jedna, dveAzCtyri, pet]) {
 const pole = x => Array.isArray(x) ? x : [];
 
 async function loadPrehled() {
+  loadStromecek();
   try {
     const [obj, prodejna, poukazyPouziti, rezervace, sloty, zadostiVratky, zadostiPoukazy] = await Promise.all([
       adminFetch(API+'/objednavky').then(r=>r.json()).catch(()=>[]),
@@ -4160,7 +4167,7 @@ async function loadPohyby() {
         <td><input type="checkbox" data-id="${p.id}" onchange="toggleVybranyPohyb(this)" ${vybranePohyby.has(String(p.id))?'checked':''}></td>
         <td>${new Date(p.vytvoreno).toLocaleDateString('cs-CZ')}</td><td>#${p.produkt_id}</td>
         <td>${escH(p.velikost)}</td>
-        <td><span class="badge ${p.typ==='naskladneni'?'badge-nova':'badge-zruseno'}">${p.typ==='naskladneni'?'➕ Příjem':'➖ Výdej'}</span></td>
+        <td><span class="badge ${p.typ==='naskladneni'||p.typ==='rezervace_vraceni'?'badge-nova':p.typ==='rezervace'?'badge-vyrizuje':'badge-zruseno'}">${{naskladneni:'➕ Příjem', rezervace:'📅 Podrženo (rezervace)', rezervace_vraceni:'↩️ Z rezervace zpět'}[p.typ]||'➖ Výdej'}</span></td>
         <td><strong>${p.pocet} ks</strong></td><td>${escH(p.poznamka)||'—'}</td>
         <td><button class="btn btn-red btn-sm" onclick="smazatPohyb(${p.id})">🗑️</button></td>
       </tr>`).join('')}</tbody></table>`;
@@ -9112,6 +9119,34 @@ function vykreslitTopVelikostiKategorii() {
     </tbody></table>`;
 }
 
+// STROMEČEK - kolik lidí načetlo QR kód na náměstí (stránka /stromecek/), za celou dobu
+// měření po dnech (server GET /navstevnost/stromecek). Karta na Přehledu a v Návštěvnosti.
+async function loadStromecek() {
+  let d;
+  try {
+    const res = await adminFetch(`${API}/navstevnost/stromecek`);
+    d = await res.json();
+    if (!res.ok) throw new Error(d.chyba || 'Chyba serveru');
+  } catch (e) { return; }
+  const f = iso => new Date(iso + 'T00:00:00').toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
+  const lidi = n => `${cisloCs(n)} ${n === 1 ? 'člověk' : n >= 2 && n <= 4 ? 'lidé' : 'lidí'}`;
+  const je = d.otevreno > 0;
+  const prehled = document.getElementById('prehledStromecek');
+  if (prehled) {
+    prehled.hidden = !je;
+    if (je) {
+      document.getElementById('prehledStromecekLide').textContent = `${lidi(d.lide)} celkem`;
+      document.getElementById('prehledStromecekSub').textContent = `${cisloCs(d.otevreno)}× otevřeno od ${f(d.od)} · dnes ${lidi(d.dnes.lide)} (${cisloCs(d.dnes.otevreno)}×)`;
+    }
+  }
+  const karta = document.getElementById('navStromecek');
+  if (karta && je) {
+    karta.style.display = '';
+    document.getElementById('navStromecekCelkem').innerHTML = `<strong>Celkem od ${escH(f(d.od))}: ${escH(lidi(d.lide))}, ${cisloCs(d.otevreno)}× otevřeno</strong> · dnes ${escH(lidi(d.dnes.lide))}`;
+    document.getElementById('navStromecekDny').textContent = 'Po dnech: ' + d.dny.slice().reverse().map(x => `${f(x.den)} ${x.lide}`).join(' · ');
+  }
+}
+
 // CESTA K OBJEDNÁVCE (Reporty -> Cesta k objednávce, server routes/navstevnost.js
 // GET /cesta a /kontrola, pravidla lib/cestaZakaznika.js)
 let cestaObdobi = '30';
@@ -9241,6 +9276,7 @@ function vykreslitProduktyCesty() {
     { nazev: 'Bota', hodnota: r => (r.malo_prodeju ? '⚠️ ' : '') + (r.nazev ? escH(`${r.znacka || ''} ${r.nazev}`.trim()) : `${escH(r.produkt)} <span style="color:var(--text-light)">(už není v katalogu)</span>`) },
     { nazev: 'Zobrazili', hodnota: r => `${cisloCs(r.zobrazeni)} ${zmenaCesty(r.zobrazeni, r.zobrazeni_pred)}` },
     { nazev: 'Do košíku', hodnota: r => `${cisloCs(r.kosik)} <small style="color:var(--text-light)">${r.do_kosiku_procent === null ? '' : r.do_kosiku_procent.toLocaleString('cs-CZ') + ' %'}</small>` },
+    { nazev: 'Rezervace', hodnota: r => cisloCs(r.rezervace) },
     { nazev: 'Prodáno ks', hodnota: r => `${cisloCs(r.prodano)} ${zmenaCesty(r.prodano, r.prodano_pred)}` },
     { nazev: 'Konverze', hodnota: r => r.konverze_procent === null ? '—' : r.konverze_procent.toLocaleString('cs-CZ') + ' %' }
   ], 'Za toto období zatím žádná data');
@@ -9359,12 +9395,12 @@ async function loadNavstevnost() {
     { nazev: 'Návštěvníci', hodnota: r => cisloCs(r.navstevnici) }
   ], 'Zatím nikdo neotevřel detail boty');
   // Stromeček: lidé = unikátní za den (kdo QR načte dvakrát za den, počítá se jednou)
+  // Za vybrané období; celkový počet od spuštění a rozpis po dnech doplní loadStromecek()
   const strom = data.stranky.find(r => r.stranka === '/stromecek/');
-  document.getElementById('navStromecek').style.display = strom ? '' : 'none';
-  if (strom) {
-    document.getElementById('navStromecekLide').textContent = `${cisloCs(strom.navstevnici)} lidí`;
-    document.getElementById('navStromecekSub').textContent = `${cisloCs(strom.zobrazeni)}× otevřeno · ${f(od)} – ${f(doDne)}`;
-  }
+  if (strom) document.getElementById('navStromecek').style.display = '';
+  document.getElementById('navStromecekLide').textContent = `${cisloCs(strom ? strom.navstevnici : 0)} lidí`;
+  document.getElementById('navStromecekSub').textContent = `${cisloCs(strom ? strom.zobrazeni : 0)}× otevřeno · ${f(od)} – ${f(doDne)}`;
+  loadStromecek();
   document.getElementById('navStranky').innerHTML = tabulkaNavstevnosti(data.stranky, [
     { nazev: 'Stránka', hodnota: r => escH(r.nazev) },
     { nazev: 'Zobrazení', hodnota: r => cisloCs(r.zobrazeni) },
@@ -9531,15 +9567,29 @@ function renderRezervace(data) {
         <td><strong>${escH(r.jmeno)}</strong><br><small style="color:var(--text-light)">📞 ${escH(r.telefon)}<br>✉️ ${escH(r.email)}</small></td>
         <td style="font-size:0.82rem"><strong>${casInfo}</strong></td>
         <td style="font-size:0.82rem">${r.vek_dite ? escH(r.vek_dite) : '—'}</td>
-        <td style="font-size:0.82rem;max-width:180px">${r.poznamka ? escH(r.poznamka) : '—'}</td>
+        <td style="font-size:0.82rem;max-width:220px">${r.bota ? `<strong>👟 ${escH(r.bota)}</strong><br>${r.kus_drzen
+            ? '<span class="badge badge-vyrizuje">📦 kus podržen</span>'
+            : `<small style="color:var(--text-light)">kus vrácen do skladu${r.kus_uvolneni ? ' – ' + escH(r.kus_uvolneni) : ''}</small>`}<br>` : ''}${r.poznamka ? escH(r.bota ? r.poznamka.split('\n').slice(1).join(' ') : r.poznamka) || (r.bota ? '' : '—') : '—'}</td>
         <td><span class="badge ${stavBadgeRez}">${stavLabel}</span></td>
         <td style="display:flex;gap:4px;flex-wrap:wrap">
+          ${r.kus_drzen ? `<button class="btn btn-outline btn-sm" onclick="uvolnitKusRezervace(${r.id})" title="Zákaznice přišla (kus pak prodejte v pokladně) nebo nepřišla">📦 Uvolnit kus</button>` : ''}
           ${r.stav==='cekajici' ? `<button class="btn btn-green btn-sm" onclick="setStavRez(${r.id},'potvrzena')">✓ Potvrdit</button>` : ''}
           ${r.stav!=='zrusena' ? `<button class="btn btn-red btn-sm" onclick="setStavRez(${r.id},'zrusena')">✕ Zrušit</button>` : ''}
         </td>
       </tr>`;
     }).join('')}
   </tbody></table>`;
+}
+
+// Podržený kus z rezervace k vyzkoušení zpět do skladu (pak jde prodat v pokladně)
+async function uvolnitKusRezervace(id) {
+  if (!confirm('Vrátit podržený kus do skladu?\n\nZákaznice přišla → kus pak prodejte v pokladně jako obvykle.\nNepřišla → kus bude znovu v nabídce e-shopu.')) return;
+  try {
+    const res = await adminFetch(API + '/rezervace/' + id + '/uvolnit-kus', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.chyba || 'Chyba serveru');
+    loadRezervace();
+  } catch (e) { alert('Kus se nepodařilo uvolnit: ' + e.message); }
 }
 
 async function setStavRez(id, stav) {

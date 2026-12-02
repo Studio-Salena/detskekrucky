@@ -412,6 +412,12 @@ footer.paticka .footer-copy{text-align:center;border-top:1px solid rgba(255,255,
 .detail-mereni{background:var(--cream);border-radius:14px;padding:12px 16px;margin:6px 0 14px;font-size:0.86rem}
 .detail-mereni ol{margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:6px}
 .detail-koupit{margin-top:8px}
+.detail-vyhody{margin:12px 0 4px;padding:12px 14px;border-radius:14px;background:#f4f6f0;border:1px solid #dfe3d6;font-size:0.86rem;line-height:1.45;display:flex;flex-direction:column;gap:6px}
+.detail-vyhody p{margin:0}
+.detail-rezervovat{margin:4px 0 2px;padding:8px 16px;border-radius:20px;border:2px solid var(--sage);background:#fff;color:var(--sage);font-weight:700;font-family:'Nunito',sans-serif;font-size:0.88rem;cursor:pointer}
+.detail-rezervovat:hover{background:var(--sage);color:#fff}
+.rezervace-boty{max-width:520px}
+.rez-boty-info{font-size:0.86rem;color:var(--text-light);margin:0 0 12px}
 .detail-nozicka{background:#fbf8f3;border:2px solid var(--tan-light);border-radius:16px;padding:14px 16px;margin-top:6px;font-size:0.88rem}
 .detail-nozicka h3,.detail-sekce h3{font-family:var(--font-text);font-size:1.35rem;font-weight:600;color:var(--text);margin:0 0 8px}
 .detail-nozicka dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0 0 8px}
@@ -1279,6 +1285,15 @@ body:has(.katalog-filtry.open) #back-to-top{display:none}
         <button type="button" class="detail-odkaz" onclick="prepnoutMereni()" aria-expanded="false" aria-controls="detailMereni" id="detailMereniBtn">&#128207; Jakou velikost vybrat? Jak změřit nožičku</button>
         <div class="detail-mereni" id="detailMereni" hidden></div>
         <button class="modal-add-btn detail-koupit" onclick="addToCartFromModal()">&#128722; Přidat do košíku</button>
+        <!-- Výhody nákupu u tlačítka (texty odpovídají VOP čl. dodání a odstoupení; vykreslitVyhodyDetailu) -->
+        <div class="detail-vyhody" id="detailVyhody">
+          <div id="detailVyhodaProdejna">
+            <p>&#128205; <strong>Skladem na prodejně v Hulíně</strong> – můžete si <span id="detailVyhodaCo">boty</span> nezávazně rezervovat a přijít vyzkoušet<span id="detailVyhodaOdber"> (osobní odběr 0 Kč)</span>.</p>
+            <button type="button" class="detail-rezervovat" onclick="otevritRezervaciBoty()">&#128197; Rezervovat k vyzkoušení na prodejně</button>
+          </div>
+          <p id="detailVyhodaOdeslani">&#128666; Zboží skladem odešleme do 2 pracovních dnů (na dobírku od objednání, převodem od připsání platby).</p>
+          <p>&#8617;&#65039; Nevhodnou velikost můžete vrátit do 14 dnů.</p>
+        </div>
         <div class="detail-nozicka" id="detailNozicka"></div>
       </div>
     </div>
@@ -1459,6 +1474,35 @@ body:has(.katalog-filtry.open) #back-to-top{display:none}
       <button type="button" class="cancel-btn" id="pridanoPokracovat" onclick="closeModal('modalPridano')">Pokračovat v nákupu</button>
       <button type="button" class="submit-btn" onclick="closeModal('modalPridano');openCart()">Přejít do košíku</button>
     </div>
+  </div>
+</div>
+
+<!-- REZERVACE K VYZKOUŠENÍ (detail boty): termín na prodejně + podržený kus (lib/rezervaceKusu.js) -->
+<div class="modal-overlay" id="modalRezervaceBoty" onclick="if(event.target===this)closeModal('modalRezervaceBoty')">
+  <div class="modal pridano-modal rezervace-boty" role="dialog" aria-modal="true" aria-labelledby="rezBotyNadpis">
+    <h3 id="rezBotyNadpis">&#128197; Rezervace k vyzkoušení na prodejně</h3>
+    <div class="pridano-polozka" id="rezBotyPolozka"></div>
+    <div id="rezBotyFormular">
+      <p class="rez-boty-info">Vyberte termín a přijďte si botu vyzkoušet na prodejnu (Holešovská 752, Hulín). Kus vám podržíme do konce dne termínu. Rezervace je nezávazná a zrušit ji můžete odkazem z e-mailu.</p>
+      <div class="form-group"><label for="rezBotyTermin">Termín *</label><select id="rezBotyTermin"></select></div>
+      <div class="form-group"><label for="rezBotyJmeno">Jméno a příjmení *</label><input type="text" id="rezBotyJmeno" placeholder="Jana Nováková" autocomplete="name"></div>
+      <div class="form-row">
+        <div class="form-group"><label for="rezBotyTelefon">Telefon *</label><input type="tel" id="rezBotyTelefon" placeholder="777 123 456" autocomplete="tel"></div>
+        <div class="form-group"><label for="rezBotyEmail">Email *</label><input type="email" id="rezBotyEmail" placeholder="jana@email.cz" autocomplete="email"></div>
+      </div>
+      <div class="form-group"><label for="rezBotyPoznamka">Poznámka <small>(nepovinné)</small></label><input type="text" id="rezBotyPoznamka" maxlength="300" placeholder="např. chceme vyzkoušet i o číslo větší"></div>
+      <p class="osobni-udaje-info">Údaje použijeme k vyřízení rezervace. Podrobnosti najdete v bodě 7 <a href="obchodni-podminky.html#gdpr" target="_blank">obchodních podmínek</a> (Ochrana osobních údajů).</p>
+      <div class="honeypot-pole" aria-hidden="true">
+        <label for="rezBotyWeb">Nevyplňujte toto pole</label>
+        <input type="text" id="rezBotyWeb" name="webova_stranka" tabindex="-1" autocomplete="off">
+      </div>
+      <div id="rezBotyMsg" aria-live="polite"></div>
+      <div class="kroky-tlacitka">
+        <button type="button" class="cancel-btn" onclick="closeModal('modalRezervaceBoty')">Zpět</button>
+        <button type="button" class="submit-btn" id="rezBotySubmit" onclick="odeslatRezervaciBoty()">Rezervovat</button>
+      </div>
+    </div>
+    <div id="rezBotyHotovo" hidden></div>
   </div>
 </div>
 
@@ -2971,6 +3015,7 @@ function openDetail(klic, { zHistorie = false } = {}) {
     document.getElementById('detailListaVelikost').textContent = '';
     document.getElementById('detailDostupnost').style.display = 'none';
   }
+  vykreslitVyhodyDetailu();
   modal.classList.add('open');
   modal.querySelector('.modal').scrollTop = 0;
 }
@@ -3193,6 +3238,7 @@ function vybrVelikost(vel, btn, odUzivatele) {
     dostupnostEl.style.color = 'var(--sage)';
     dostupnostEl.style.display = 'block';
   }
+  vykreslitVyhodyDetailu();
 }
 
 // Přilepená lišta v detailu: bez vybrané velikosti posune k tabulce velikostí
@@ -3214,6 +3260,161 @@ function pridatZListy() {
     lista.hidden = z.isIntersecting || !document.getElementById('modalDetail').classList.contains('open');
   }, { root: okno, threshold: 0 }).observe(document.querySelector('#modalDetail .detail-koupit'));
 })();
+
+// Informace u tlačítka Do košíku podle vybrané velikosti (bez výběru podle toho, jestli je
+// něco skladem). Texty odpovídají VOP: skladem do 2 pracovních dnů, u dodavatele 7–14 dnů.
+function vykreslitVyhodyDetailu() {
+  const p = aktivniProdukt;
+  if (!p) return;
+  const vel = vybranaVelikost != null ? p.velikosti.find(v => v.velikost === vybranaVelikost) : null;
+  const skladem = vel ? jeSkladem(vel) : p.velikosti.some(jeSkladem);
+  document.getElementById('detailVyhodaProdejna').hidden = !skladem;
+  document.getElementById('detailVyhodaCo').textContent = jeBota(p) ? 'boty' : 'zboží';
+  document.getElementById('detailVyhodaOdber').hidden = !nastaveniDopravy.metody.some(m => m.kod === 'osobni_odber');
+  document.getElementById('detailVyhodaOdeslani').textContent = skladem
+    ? '🚚 Zboží skladem odešleme do 2 pracovních dnů (na dobírku od objednání, převodem od připsání platby).'
+    : '🚚 Tuto velikost objednáváme u dodavatele – odešleme ji do 7–14 dnů.';
+}
+
+// --- Rezervace k vyzkoušení: termín na prodejně + podržený kus (server lib/rezervaceKusu.js) ---
+let rezervovanaBota = null;
+const dnesniDatum = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' });
+// Den termínu (YYYY-MM-DD) v českém čase: DATE z PostgreSQL přijde jako ISO čas půlnoci
+// v časovém pásmu serveru (na Renderu UTC, jinde třeba 23:00Z předchozího dne)
+function denTerminu(datum) {
+  const s = String(datum);
+  if (!s.includes('T')) return s.slice(0, 10);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s.slice(0, 10) : d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Prague' });
+}
+function popisTerminu(s) {
+  const d = new Date(denTerminu(s.datum) + 'T12:00:00');
+  return `${d.toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric' })} · ${String(s.cas_od).slice(0, 5)}–${String(s.cas_do).slice(0, 5)}`;
+}
+// Volné termíny od teď (dnešní jen ty, které ještě nezačaly)
+function volneTerminy(sloty, dnes, ted) {
+  return (Array.isArray(sloty) ? sloty : [])
+    .filter(s => s && !s.obsazeno && typeof s.datum === 'string')
+    .filter(s => { const den = denTerminu(s.datum); return den > dnes || (den === dnes && String(s.cas_od).slice(0, 5) > ted); })
+    .sort((a, b) => (denTerminu(a.datum) + a.cas_od).localeCompare(denTerminu(b.datum) + b.cas_od));
+}
+async function otevritRezervaciBoty() {
+  const p = aktivniProdukt;
+  if (!p) return;
+  const vel = vybranaVelikost != null ? p.velikosti.find(v => v.velikost === vybranaVelikost) : null;
+  if (!vel) {
+    document.getElementById('detailSizes').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    showToast('Nejdříve prosím vyberte velikost, kterou chcete vyzkoušet.');
+    return;
+  }
+  if (!jeSkladem(vel)) { showToast('Tuto velikost máme jen u dodavatele – na prodejně ji teď vyzkoušet nejde.'); return; }
+  rezervovanaBota = { produkt: p, vel };
+  document.getElementById('rezBotyPolozka').innerHTML = `
+    <div class="pridano-foto">${obrazekProduktuHtml(p, '72px')}</div>
+    <div><small>${escHtml(p.znacka)}</small><strong>${escHtml(p.nazev)}</strong>
+      <div>${jeVMesicich(p) ? escHtml(textVelikosti(p, vel.velikost)) : 'Velikost ' + escHtml(vel.velikost)}</div><div class="product-price">${Number(vel.cena)} Kč</div></div>`;
+  document.getElementById('rezBotyFormular').hidden = false;
+  document.getElementById('rezBotyHotovo').hidden = true;
+  document.getElementById('rezBotyMsg').innerHTML = '';
+  if (prihlasenyUzivatel) {
+    const jm = document.getElementById('rezBotyJmeno'), em = document.getElementById('rezBotyEmail');
+    if (!jm.value) jm.value = prihlasenyUzivatel.jmeno || '';
+    if (!em.value) em.value = prihlasenyUzivatel.email || '';
+  }
+  const vyber = document.getElementById('rezBotyTermin');
+  const btn = document.getElementById('rezBotySubmit');
+  vyber.innerHTML = '<option value="">Načítám termíny…</option>';
+  vyber.disabled = true;
+  btn.disabled = true;
+  openModal('modalRezervaceBoty');
+  try {
+    const r = await fetch(API + '/rezervace/sloty');
+    const terminy = volneTerminy(r.ok ? await r.json() : [], dnesniDatum(), new Date().toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit', hour12: false }));
+    if (!terminy.length) {
+      vyber.innerHTML = '<option value="">Volné termíny teď nejsou</option>';
+      document.getElementById('rezBotyMsg').innerHTML = '<div class="msg msg-error">Volné termíny teď nejsou vypsané. Zavolejte nám prosím na 773 517 733, domluvíme se.</div>';
+      return;
+    }
+    vyber.innerHTML = '<option value="">Vyberte termín</option>' + terminy.map(s => `<option value="${Number(s.id)}">${escHtml(popisTerminu(s))}</option>`).join('');
+    vyber.disabled = false;
+    btn.disabled = false;
+  } catch (e) {
+    vyber.innerHTML = '<option value="">Termíny se nenačetly</option>';
+    document.getElementById('rezBotyMsg').innerHTML = '<div class="msg msg-error">Termíny se nepodařilo načíst. Zkuste to prosím znovu, nebo nám zavolejte na 773 517 733.</div>';
+  }
+}
+async function odeslatRezervaciBoty() {
+  if (!rezervovanaBota) return;
+  const msg = document.getElementById('rezBotyMsg');
+  const chyba = t => { msg.innerHTML = `<div class="msg msg-error">${escHtml(t)}</div>`; };
+  const slotId = Number(document.getElementById('rezBotyTermin').value);
+  const jmeno = document.getElementById('rezBotyJmeno').value.trim();
+  const telefon = document.getElementById('rezBotyTelefon').value.trim();
+  const email = document.getElementById('rezBotyEmail').value.trim();
+  if (!slotId) return chyba('Vyberte prosím termín.');
+  if (jmeno.split(/\s+/).length < 2) return chyba('Zadejte prosím jméno a příjmení.');
+  if (!TELEFON_RE.test(telefon)) return chyba('Zadejte prosím platné telefonní číslo (např. 777 123 456).');
+  if (!EMAIL_RE.test(email)) return chyba('Zadejte prosím platnou e-mailovou adresu.');
+  const btn = document.getElementById('rezBotySubmit');
+  btn.disabled = true;
+  btn.textContent = 'Rezervuji…';
+  const { produkt, vel } = rezervovanaBota;
+  try {
+    const res = await fetch(API + '/rezervace', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slot_id: slotId, jmeno, telefon, email,
+        poznamka: document.getElementById('rezBotyPoznamka').value.trim() || null,
+        webova_stranka: document.getElementById('rezBotyWeb').value,
+        produkt_id: vel.produkt_id, velikost: vel.velikost
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      chyba(data.chyba || 'Rezervaci se nepodařilo uložit. Zkuste to prosím znovu.');
+      // vyprodáno nebo obsazený termín: aktuální stav (sklad, termíny)
+      if (res.status === 409) { obnovitNabidkuVDetailu(); otevritRezervaciBotyTerminy(); }
+      return;
+    }
+    const termin = document.getElementById('rezBotyTermin').selectedOptions[0].textContent;
+    document.getElementById('rezBotyFormular').hidden = true;
+    const hotovo = document.getElementById('rezBotyHotovo');
+    hotovo.innerHTML = `<div class="msg msg-success">✅ Rezervováno na <strong>${escHtml(termin)}</strong>. ${escHtml(produkt.nazev)} (vel. ${escHtml(vel.velikost)}) vám podržíme do konce dne termínu. Potvrzení jsme poslali na ${escHtml(email)}.</div>
+      <p class="rez-boty-info">Prodejna Dětské krůčky, Holešovská 752, Hulín · 773 517 733</p>
+      <div class="kroky-tlacitka"><button type="button" class="submit-btn" onclick="closeModal('modalRezervaceBoty')">Hotovo</button></div>`;
+    hotovo.hidden = false;
+    hlasit('rezervace', { produkt: produkt.slug || undefined, produkt_id: vel.produkt_id, velikost: vel.velikost });
+    // podržený kus ubyl ze skladu
+    vel.pocet = Number(vel.pocet) - 1;
+    if (!(vel.pocet > 0)) obnovitNabidkuVDetailu();
+  } catch (e) {
+    chyba('Chyba spojení. Zkuste to prosím znovu.');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Rezervovat';
+  }
+}
+// Aktuální sklad (podržený / vyprodaný kus) i v otevřeném detailu boty
+async function obnovitNabidkuVDetailu() {
+  const klic = aktivniProdukt && aktivniProdukt.klic;
+  await nacistProdukty();
+  if (klic && document.getElementById('modalDetail').classList.contains('open') && vsechnyProdukty.some(p => p.klic === klic)) {
+    openDetail(klic, { zHistorie: true });
+  }
+}
+
+// Po odmítnutí (obsazený termín) načíst termíny znovu, vyplněné údaje zůstanou
+async function otevritRezervaciBotyTerminy() {
+  try {
+    const r = await fetch(API + '/rezervace/sloty');
+    const terminy = volneTerminy(r.ok ? await r.json() : [], dnesniDatum(), new Date().toLocaleTimeString('cs-CZ', { timeZone: 'Europe/Prague', hour: '2-digit', minute: '2-digit', hour12: false }));
+    const vyber = document.getElementById('rezBotyTermin');
+    const puvodni = vyber.value;
+    vyber.innerHTML = '<option value="">Vyberte termín</option>' + terminy.map(s => `<option value="${Number(s.id)}">${escHtml(popisTerminu(s))}</option>`).join('');
+    if ([...vyber.options].some(o => o.value === puvodni)) vyber.value = puvodni;
+  } catch (e) { /* zůstanou původní termíny */ }
+}
 
 function addToCartFromModal() {
   if (!vybranaVelikost) { showToast('Nejdříve prosím vyberte velikost.'); return; }

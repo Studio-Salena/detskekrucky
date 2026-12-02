@@ -3,6 +3,7 @@ const cors = require('cors');
 const crypto = require('crypto');
 const pool = require('./db/pool');
 const { pripravit, vsePripraveno } = require('./lib/startServeru');
+const rezervaceKusu = require('./lib/rezervaceKusu');
 const skladRoutes = require('./routes/sklad');
 const objednavkyRoutes = require('./routes/objednavky');
 const authRoutes = require('./routes/auth');
@@ -249,6 +250,8 @@ async function initRezervaceTabulky() {
       );
       ALTER TABLE rezervace ADD COLUMN IF NOT EXISTS zrusovaci_token TEXT UNIQUE;
     `);
+    // Rezervace k vyzkoušení konkrétní boty s podrženým kusem (lib/rezervaceKusu.js)
+    await rezervaceKusu.migrovat(pool);
     console.log('Rezervace tabulky OK');
   } catch(e) {
     console.log('Rezervace tabulky chyba:', e.message);
@@ -288,6 +291,8 @@ app.delete('/api/rezervace/sloty/:id', vyzadovatAdmina, async (req, res) => {
 // GET /api/rezervace – všechny rezervace (jen pro admin – obsahuje osobní údaje)
 app.get('/api/rezervace', vyzadovatAdmina, async (req, res) => {
   try {
+    // ať admin nevidí jako podržený kus rezervace, jejíž den už skončil
+    await rezervaceKusu.uvolnitPropadle(pool).catch(e => console.error('Uvolnění propadlých rezervací selhalo:', e.message));
     const result = await pool.query('SELECT * FROM rezervace ORDER BY created_at DESC');
     res.json(result.rows);
   } catch(e) { res.status(500).json({ chyba: e.message }); }
@@ -320,20 +325,31 @@ app.post('/api/rezervace', async (req, res) => {
   if (!email || !REZ_EMAIL_RE.test(email.trim())) {
     return res.status(400).json({ chyba: 'Zadejte prosím platnou e-mailovou adresu.' });
   }
+  // Rezervace z detailu boty: konkrétní bota a velikost, jeden kus se podrží (lib/rezervaceKusu.js)
+  const bota = rezervaceKusu.botaZPozadavku(req.body);
+  if (bota && bota.chyba) return res.status(400).json({ chyba: bota.chyba });
 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    // Zkontroluj že slot je volný
-    const slot = await client.query('SELECT * FROM rezervace_sloty WHERE id=$1 FOR UPDATE', [slot_id]);
+    // Zkontroluj že slot je volný (a že termín ještě neproběhl)
+    const slot = await client.query("SELECT *, datum < (NOW() AT TIME ZONE 'Europe/Prague')::date AS probehl FROM rezervace_sloty WHERE id=$1 FOR UPDATE", [slot_id]);
     if (!slot.rows.length) { await client.query('ROLLBACK'); return res.status(404).json({ chyba: 'Termín neexistuje' }); }
     if (slot.rows[0].obsazeno) { await client.query('ROLLBACK'); return res.status(409).json({ chyba: 'Termín je již obsazen' }); }
+    if (bota && slot.rows[0].probehl) { await client.query('ROLLBACK'); return res.status(409).json({ chyba: 'Tento termín už proběhl. Vyberte prosím jiný.' }); }
+    // Kus boty se zamyká až po termínu (pořadí zámků: termín -> sklad)
+    const popisBoty = bota ? await rezervaceKusu.podrzetKus(client, bota) : null;
     // Vytvoř rezervaci
     const zrusovaciToken = crypto.randomUUID();
+    const poznamkaRez = popisBoty ? rezervaceKusu.poznamkaSBotou(popisBoty, poznamka) : (poznamka || null);
     const rez = await client.query(
       'INSERT INTO rezervace (slot_id, jmeno, telefon, email, vek_dite, poznamka, zrusovaci_token) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-      [slot_id, jmeno, telefon, email, vek_dite||null, poznamka||null, zrusovaciToken]
+      [slot_id, jmeno, telefon, email, vek_dite||null, poznamkaRez, zrusovaciToken]
     );
+    if (bota) {
+      await rezervaceKusu.zapsatPodrzeni(client, rez.rows[0], bota, popisBoty);
+      Object.assign(rez.rows[0], { produkt_id: bota.produkt_id, velikost: bota.velikost, bota: popisBoty, kus_drzen: true });
+    }
     // Označ slot jako obsazený
     await client.query('UPDATE rezervace_sloty SET obsazeno=TRUE WHERE id=$1', [slot_id]);
     await client.query('COMMIT');
@@ -343,8 +359,31 @@ app.post('/api/rezervace', async (req, res) => {
     // rezervaci nezablokuje
     odeslat_potvrzeni_rezervace(rez.rows[0], slot.rows[0]).catch(e => console.error('Email o rezervaci se nepodařilo odeslat:', e.message));
     odeslat_upozorneni_rezervace(rez.rows[0], slot.rows[0], 'nova').catch(e => console.error('Upozorneni majitelce se nepodarilo odeslat:', e.message));
-  } catch(e) { await client.query('ROLLBACK'); res.status(500).json({ chyba: e.message }); }
+  } catch(e) {
+    await client.query('ROLLBACK');
+    if (e instanceof rezervaceKusu.ChybaRezervace) return res.status(e.status).json({ chyba: e.message });
+    console.error('Rezervaci se nepodařilo uložit:', e.message);
+    res.status(500).json({ chyba: 'Rezervaci se teď nepodařilo uložit. Zkuste to prosím za chvíli, nebo nám zavolejte.' });
+  }
   finally { client.release(); }
+});
+
+// POST /api/rezervace/:id/uvolnit-kus – vrátit podržený kus do skladu (admin: zákaznice
+// přišla a kus se prodá v pokladně, nebo nepřišla)
+app.post('/api/rezervace/:id/uvolnit-kus', vyzadovatAdmina, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ chyba: 'Neplatná rezervace.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const vraceno = await rezervaceKusu.uvolnitKus(client, id, 'rucne');
+    await client.query('COMMIT');
+    res.json({ ok: true, vraceno });
+  } catch (e) {
+    await client.query('ROLLBACK');
+    console.error('Uvolnění kusu z rezervace selhalo:', e.message);
+    res.status(500).json({ chyba: 'Kus se nepodařilo uvolnit.' });
+  } finally { client.release(); }
 });
 
 // GET /rezervace/zrusit/:token – veřejná stránka, zákazník potvrdí zrušení své rezervace
@@ -402,6 +441,7 @@ app.post('/rezervace/zrusit/:token', express.urlencoded({ extended: false }), as
     if (!jizZrusena) {
       await client.query('UPDATE rezervace SET stav=$1 WHERE id=$2', ['zrusena', rez.rows[0].id]);
       await client.query('UPDATE rezervace_sloty SET obsazeno=FALSE WHERE id=$1', [rez.rows[0].slot_id]);
+      await rezervaceKusu.uvolnitKus(client, rez.rows[0].id, 'zrusena');
     }
     await client.query('COMMIT');
     res.send(`<html><head><meta charset="UTF-8"><style>${styl}</style></head><body><div class="box"><h1>✅ Rezervace zrušena</h1><p>Vaše rezervace byla zrušena. Kdybyste si to rozmysleli, klidně si udělejte novou na webu.</p><p style="margin-top:16px"><a href="https://www.detskekrucky.cz">← Zpět na web</a></p></div></body></html>`);
@@ -431,6 +471,7 @@ app.patch('/api/rezervace/:id/stav', vyzadovatAdmina, async (req, res) => {
     // Pokud zrušíme, uvolníme slot
     if (stav === 'zrusena') {
       await client.query('UPDATE rezervace_sloty SET obsazeno=FALSE WHERE id=$1', [rez.rows[0].slot_id]);
+      await rezervaceKusu.uvolnitKus(client, rez.rows[0].id, 'zrusena');
     }
     await client.query('COMMIT');
     res.json({ ok: true });
@@ -445,6 +486,12 @@ app.patch('/api/rezervace/:id/stav', vyzadovatAdmina, async (req, res) => {
 // Požadavky až po doběhnutí startovních migrací (lib/startServeru.js)
 vsePripraveno().then(vcas => {
   if (!vcas) console.error('Startovní migrace nedoběhly do 30 s - server startuje i tak.');
+  // Podržené kusy z rezervací k vyzkoušení: po skončení dne termínu zpět do skladu
+  const uvolnitPropadleRezervace = () => rezervaceKusu.uvolnitPropadle(pool)
+    .then(n => { if (n) console.log(`Rezervace: ${n} podržených kusů vráceno do skladu (termín proběhl).`); })
+    .catch(e => console.error('Uvolnění propadlých rezervací selhalo:', e.message));
+  uvolnitPropadleRezervace();
+  setInterval(uvolnitPropadleRezervace, 15 * 60 * 1000).unref();
   app.listen(process.env.PORT || 3000, '0.0.0.0', () => {
     console.log('Server bezi na http://127.0.0.1:3000');
   });
