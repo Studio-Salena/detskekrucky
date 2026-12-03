@@ -643,7 +643,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
       </div>
 
       <button type="button" class="stat-card stat-odkaz" id="prehledStromecek" hidden onclick="showPage('reporty',null,'navstevnost')" style="width:100%;text-align:left;margin-bottom:16px">
-        <span class="stat-label">🎄 Stromeček – kolik lidí načetlo QR kód na náměstí</span><span class="stat-value" id="prehledStromecekLide"></span><span class="stat-sub" id="prehledStromecekSub"></span>
+        <span class="stat-label">🎄 Stromeček – kolikrát lidé načetli QR kód na náměstí</span><span class="stat-value" id="prehledStromecekLide"></span><span class="stat-sub" id="prehledStromecekSub"></span>
       </button>
 
       <div class="table-wrap">
@@ -9440,8 +9440,8 @@ async function loadNavstevnost() {
   // Za vybrané období; celkový počet od spuštění a rozpis po dnech doplní loadStromecek()
   const strom = data.stranky.find(r => r.stranka === '/stromecek/');
   document.getElementById('navStromecek').style.display = '';
-  document.getElementById('navStromecekLide').textContent = `${cisloCs(strom ? strom.navstevnici : 0)} lidí`;
-  document.getElementById('navStromecekSub').textContent = `${cisloCs(strom ? strom.zobrazeni : 0)}× otevřeno · ${f(od)} – ${f(doDne)}`;
+  document.getElementById('navStromecekLide').textContent = `${cisloCs(strom ? strom.zobrazeni : 0)}× načteno`;
+  document.getElementById('navStromecekSub').textContent = `${cisloCs(strom ? strom.navstevnici : 0)} lidí · ${f(od)} – ${f(doDne)}`;
   loadStromecek();
   document.getElementById('navStranky').innerHTML = tabulkaNavstevnosti(data.stranky, [
     { nazev: 'Stránka', hodnota: r => escH(r.nazev) },

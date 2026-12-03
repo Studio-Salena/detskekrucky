@@ -198,17 +198,17 @@ test('admin: přehled vykreslí čísla, konverzi, graf s nulovými dny a escapo
   assert.match(prvky.navZarizeni.innerHTML, /📱 Mobil[\s\S]*75 %/);
   // stromeček z QR kódu zvlášť nahoře
   assert.equal(prvky.navStromecek.style.display, '');
-  assert.equal(prvky.navStromecekLide.textContent, `${cisloCs(1100)} lidí`);
-  assert.ok(prvky.navStromecekSub.textContent.startsWith(`${cisloCs(1200)}× otevřeno`));
+  assert.equal(prvky.navStromecekLide.textContent, `${cisloCs(1200)}× načteno`);
+  assert.ok(prvky.navStromecekSub.textContent.startsWith(`${cisloCs(1100)} lidí`));
   // celkem od spuštění měření a po dnech (nejnovější první)
   await new Promise(res => setImmediate(res));
-  assert.ok(prvky.navStromecekCelkem.innerHTML.includes(`Celkem od 1. 12.: ${cisloCs(1350)} lidí, ${cisloCs(1500)}× otevřeno`));
-  assert.match(prvky.navStromecekCelkem.innerHTML, /dnes 1 člověk/);
-  assert.equal(prvky.navStromecekDny.textContent, 'Po dnech: 2. 12. 1100 · 1. 12. 250');
+  assert.ok(prvky.navStromecekCelkem.innerHTML.includes(`Celkem od 1. 12.: ${cisloCs(1500)}× načteno, ${cisloCs(1350)} lidí`));
+  assert.match(prvky.navStromecekCelkem.innerHTML, /dnes 2× \(1 člověk\)/);
+  assert.equal(prvky.navStromecekDny.textContent, 'Po dnech (načteno× / lidí): 2. 12. 1200× / 1100 · 1. 12. 300× / 250');
   // karta na Přehledu
   assert.equal(prvky.prehledStromecek.hidden, false);
-  assert.equal(prvky.prehledStromecekLide.textContent, `${cisloCs(1350)} lidí celkem`);
-  assert.equal(prvky.prehledStromecekSub.textContent, `${cisloCs(1500)}× otevřeno od 1. 12. · dnes 1 člověk (2×)`);
+  assert.equal(prvky.prehledStromecekLide.textContent, `${cisloCs(1500)}× načteno`);
+  assert.equal(prvky.prehledStromecekSub.textContent, `${cisloCs(1350)} lidí od 1. 12. · dnes 2× (1 člověk)`);
 });
 
 test('admin: karty stromečku jsou vidět i s nulou (žádné načtení QR kódu)', async () => {
