@@ -9137,20 +9137,25 @@ async function loadStromecek() {
   } catch (e) { return; }
   const f = iso => new Date(iso + 'T00:00:00').toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric' });
   const lidi = n => `${cisloCs(n)} ${n === 1 ? 'člověk' : n >= 2 && n <= 4 ? 'lidé' : 'lidí'}`;
+  // Karty jsou vidět vždy, i s nulou – majitelka tak ví, že počítání běží
   const je = d.otevreno > 0;
   const prehled = document.getElementById('prehledStromecek');
   if (prehled) {
-    prehled.hidden = !je;
-    if (je) {
-      document.getElementById('prehledStromecekLide').textContent = `${lidi(d.lide)} celkem`;
-      document.getElementById('prehledStromecekSub').textContent = `${cisloCs(d.otevreno)}× otevřeno od ${f(d.od)} · dnes ${lidi(d.dnes.lide)} (${cisloCs(d.dnes.otevreno)}×)`;
-    }
+    prehled.hidden = false;
+    document.getElementById('prehledStromecekLide').textContent = `${cisloCs(d.otevreno)}× načteno`;
+    document.getElementById('prehledStromecekSub').textContent = je
+      ? `${lidi(d.lide)} od ${f(d.od)} · dnes ${cisloCs(d.dnes.otevreno)}× (${lidi(d.dnes.lide)})`
+      : 'Zatím nikdo nenačetl (váš přihlášený prohlížeč se nepočítá)';
   }
   const karta = document.getElementById('navStromecek');
-  if (karta && je) {
+  if (karta) {
     karta.style.display = '';
-    document.getElementById('navStromecekCelkem').innerHTML = `<strong>Celkem od ${escH(f(d.od))}: ${escH(lidi(d.lide))}, ${cisloCs(d.otevreno)}× otevřeno</strong> · dnes ${escH(lidi(d.dnes.lide))}`;
-    document.getElementById('navStromecekDny').textContent = 'Po dnech: ' + d.dny.slice().reverse().map(x => `${f(x.den)} ${x.lide}`).join(' · ');
+    document.getElementById('navStromecekCelkem').innerHTML = je
+      ? `<strong>Celkem od ${escH(f(d.od))}: ${cisloCs(d.otevreno)}× načteno, ${escH(lidi(d.lide))}</strong> · dnes ${cisloCs(d.dnes.otevreno)}× (${escH(lidi(d.dnes.lide))})`
+      : '<strong>Celkem: zatím 0× načteno</strong> (váš přihlášený prohlížeč se nepočítá)';
+    document.getElementById('navStromecekDny').textContent = je
+      ? 'Po dnech (načteno× / lidí): ' + d.dny.slice().reverse().map(x => `${f(x.den)} ${x.otevreno}× / ${x.lide}`).join(' · ')
+      : '';
   }
 }
 
@@ -9434,7 +9439,7 @@ async function loadNavstevnost() {
   // Stromeček: lidé = unikátní za den (kdo QR načte dvakrát za den, počítá se jednou)
   // Za vybrané období; celkový počet od spuštění a rozpis po dnech doplní loadStromecek()
   const strom = data.stranky.find(r => r.stranka === '/stromecek/');
-  if (strom) document.getElementById('navStromecek').style.display = '';
+  document.getElementById('navStromecek').style.display = '';
   document.getElementById('navStromecekLide').textContent = `${cisloCs(strom ? strom.navstevnici : 0)} lidí`;
   document.getElementById('navStromecekSub').textContent = `${cisloCs(strom ? strom.zobrazeni : 0)}× otevřeno · ${f(od)} – ${f(doDne)}`;
   loadStromecek();

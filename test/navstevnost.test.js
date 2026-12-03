@@ -211,6 +211,26 @@ test('admin: přehled vykreslí čísla, konverzi, graf s nulovými dny a escapo
   assert.equal(prvky.prehledStromecekSub.textContent, `${cisloCs(1500)}× otevřeno od 1. 12. · dnes 1 člověk (2×)`);
 });
 
+test('admin: karty stromečku jsou vidět i s nulou (žádné načtení QR kódu)', async () => {
+  const prvky = {};
+  const sandbox = {
+    API: 'https://api',
+    document: { getElementById: id => (prvky[id] = prvky[id] || { innerHTML: '', textContent: '', style: { display: 'none' }, hidden: true }) },
+    adminFetch: async () => ({ ok: true, json: async () => ({ od: null, lide: 0, otevreno: 0, dnes: { den: '2026-12-03', lide: 0, otevreno: 0 }, dny: [] }) })
+  };
+  vm.createContext(sandbox);
+  const konst = ADMIN.match(/const cisloCs = [^\n]*/)[0];
+  vm.runInContext([konst, vytahnout(ADMIN, 'escH'), vytahnout(ADMIN, 'loadStromecek')].join('\n'), sandbox);
+  await vm.runInContext('loadStromecek()', sandbox);
+  assert.equal(prvky.prehledStromecek.hidden, false);
+  assert.equal(prvky.prehledStromecekLide.textContent, '0× načteno');
+  assert.match(prvky.prehledStromecekSub.textContent, /Zatím nikdo nenačetl/);
+  assert.equal(prvky.navStromecek.style.display, '');
+  assert.match(prvky.navStromecekCelkem.innerHTML, /zatím 0× načteno/);
+  assert.ok(!/null|Invalid/.test(prvky.prehledStromecekSub.textContent + prvky.navStromecekCelkem.innerHTML));
+  assert.equal(prvky.navStromecekDny.textContent, '');
+});
+
 test('API proti PostgreSQL: záznam bez IP, roboti a spam pryč, přehled za období, admin ochrana', { skip: preskocit }, async () => {
   const { Client, Pool } = require('pg');
   const admin = new Client({ connectionString: URL_DB });
