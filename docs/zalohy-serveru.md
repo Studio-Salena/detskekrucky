@@ -13,9 +13,15 @@ Stav od 18. 11. 2026. Hesla v tomto dokumentu nejsou a nikdy sem nepatří.
 - **Kopie:**
   - na serveru: 30 dní,
   - e-mailem přes Resend: jen šifrovaná příloha, heslo v e-mailu není,
-  - Disk Google `Můj disk/Zalohy-server/detskekrucky`: 60 dní. Nahrává skript
-    `/var/www/rezzum/deploy/db/zaloha-gdrive.sh` ve 4:00 (patří projektu Rezzum a kopíruje
-    obsah složky `zalohy/`).
+  - Disk Google `Můj disk/Zalohy-server/detskekrucky`: 60 dní, vždy ale zůstane aspoň 14
+    nejnovějších záloh. Nahrává **vlastní** skript `/root/zaloha-detskekrucky/nahrat-na-disk.sh`
+    (v repozitáři `deploy/zalohy/`). Spouští ho `zaloha.sh` hned po záloze a pak cron
+    `/etc/cron.d/detskekrucky-zalohy-disk` každou hodinu v :05. Kopíruje všechny místní zálohy,
+    takže den, kdy nahrání selhalo, se doplní sám. Staré kopie maže jen po úspěšném nahrání.
+    Záznam je v `disk.log`.
+
+    Do 7. 12. 2026 nahrával zálohy skript projektu Rezzum. Od 4. 12. ho server odmítal spustit
+    (chybělo oprávnění), takže kopie 4 dny chyběly. Proto vlastní skript.
 - **Heslo:**
   - na serveru `/root/zaloha-detskekrucky/.heslo-sifrovani` (600, root),
   - mimo server u majitelky (šifrovaná složka na počítači v prodejně a správce hesel).
@@ -80,10 +86,9 @@ Příjemce a klíč Resend si berou ze serverového `/root/zaloha-detskekrucky/.
 `zaloha.sh.puvodni-RRRR-MM-DD`. Zálohy ani Disk se tím nemění.
 
 ### Doporučení mimo tento dohled (zatím neprovedeno)
-- `zaloha-gdrive.sh` (projekt Rezzum) maže na Disku soubory starší než 60 dní, i když nové
-  nepřibývají. Kdyby zálohy přestaly vznikat na déle než 60 dní, Disk by zůstal prázdný.
-  Bezpečnější je vždy ponechat nejméně N nejnovějších souborů. Tahle změna patří do
-  projektu Rezzum.
+- `zaloha-gdrive.sh` (projekt Rezzum) dosud kopíruje i složku Dětských krůčků a maže v ní
+  soubory starší než 60 dní bez ohledu na minimum. Řádek `kopiruj … detskekrucky` je potřeba
+  odebrat **v projektu Rezzum**. Z tohoto projektu se jeho skript neupravuje.
 - Dlouhodobé kopie (např. měsíční) ani neměnné úložiště zatím nejsou.
 
 ## Obnova denní zálohy

@@ -35,8 +35,15 @@ EOF
 cat > "$STUB/rclone" <<'EOF'
 #!/bin/bash
 [ "${SIM_RCLONE:-ok}" = "fail" ] && { echo "Failed to create file system: couldn't fetch token" >&2; exit 3; }
-[ "$1" = "md5sum" ] || exit 2
-for f in "$SIM_DRIVE"/detskekrucky-*.sql.gz.aes; do [ -e "$f" ] && echo "$(md5sum < "$f" | cut -c1-32)  $(basename "$f")"; done; exit 0
+cmd="$1"; shift
+case "$cmd" in
+  md5sum) for f in "$SIM_DRIVE"/detskekrucky-*.sql.gz.aes; do [ -e "$f" ] && echo "$(md5sum < "$f" | cut -c1-32)  $(basename "$f")"; done ;;
+  copy) for f in "$1"/detskekrucky-*.sql.gz.aes; do [ -e "$f" ] || continue; t="$SIM_DRIVE/$(basename "$f")"; cmp -s "$f" "$t" || cp -p "$f" "$t"; done ;;
+  lsf) for f in "$SIM_DRIVE"/detskekrucky-*.sql.gz.aes; do [ -e "$f" ] && basename "$f"; done ;;
+  deletefile) rm -f "$SIM_DRIVE/${1##*/}" ;;
+  *) exit 2 ;;
+esac
+exit 0
 EOF
 cat > "$STUB/openssl" <<EOF
 #!/bin/bash
@@ -54,7 +61,7 @@ export PATH="$STUB:$PATH"
 
 # ── docasny "server" ──
 K="$TMP/server"; mkdir -p "$K/zalohy"
-cp "$ZDROJ/zaloha.sh" "$ZDROJ/kontrola-zaloh.sh" "$ZDROJ/upozorneni.sh" "$K/"; chmod +x "$K"/*.sh
+cp "$ZDROJ/zaloha.sh" "$ZDROJ/kontrola-zaloh.sh" "$ZDROJ/upozorneni.sh" "$ZDROJ/nahrat-na-disk.sh" "$K/"; chmod +x "$K"/*.sh
 TAJNE_KLIC="re_TAJNY_KLIC_NESMI_DO_ZPRAVY_123"
 printf 'RESEND_API_KEY=%s\nCIL_EMAIL=zalohy@example.test\n' "$TAJNE_KLIC" > "$K/.env"
 printf 'TajneHesloZalohNesmiDoZpravy987' > "$K/.heslo-sifrovani"
@@ -64,7 +71,8 @@ emailu() { ls "$SIM_OUTBOX" | wc -l; }
 posledni_predmet() { local f; f=$(ls "$SIM_OUTBOX" | tail -1); [ -n "$f" ] && grep -o '"subject":"[^"]*"' "$SIM_OUTBOX/$f" | head -1; }
 zaloha() { (cd "$K" && ./zaloha.sh) >> "$TMP/zaloha.log" 2>&1; }
 kontrola() { (cd "$K" && ./kontrola-zaloh.sh) >> "$TMP/kontrola.log" 2>&1; }
-nahrat() { cp "$K"/zalohy/*.aes "$SIM_DRIVE/" 2>/dev/null; }   # jako zaloha-gdrive.sh
+nahrat() { (cd "$K" && ./nahrat-na-disk.sh) >> "$TMP/disk.log" 2>&1; }
+na_disku() { ls "$SIM_DRIVE" | grep -c 'detskekrucky-.*\.aes$'; }
 dnes="detskekrucky-$(date +%F).sql.gz.aes"
 uprav_stav() { local klic="$1" posun="$2"; read -r s t < "$K/stav/upozorneni-$klic"; echo "$s $((t - posun))" > "$K/stav/upozorneni-$klic"; }
 
@@ -77,7 +85,8 @@ over "zadny nesifrovany ani docasny soubor" "! ls '$K'/zalohy | grep -qvE '\\.ae
 over "zapsan stav posledni mistni zalohy" "grep -q '$dnes' '$K/stav/posledni-mistni-zaloha'"
 over "stara zaloha (40 dni) po uspechu smazana rotaci" "[ ! -e '$K/zalohy/detskekrucky-2000-01-01.sql.gz.aes' ]"
 over "odeslan jen e-mail se zalohou (1), zadne upozorneni" "[ \$(emailu) -eq 1 ] && posledni_predmet | grep -q 'Záloha databáze'"
-nahrat; kontrola
+over "zaloha.sh sama nahrala novou zalohu na Disk (vlastni skript)" "cmp -s '$K/zalohy/$dnes' '$SIM_DRIVE/$dnes'"
+kontrola
 over "kontrola OK: lokalni i mimo server, zadny dalsi e-mail" "grep -q 'lokalni=ok mimo_server=ok' '$K/stav/posledni-kontrola' && [ \$(emailu) -eq 1 ]"
 
 echo "2) selhani pg_dump: upozorneni, posledni funkcni kopie zustava"
@@ -143,6 +152,25 @@ over "zadna zprava neobsahuje heslo k zaloham" "! grep -rq 'TajneHesloZaloh' '$S
 over "zadna zprava neobsahuje klic Resend" "! grep -rq '$TAJNE_KLIC' '$SIM_OUTBOX'"
 over "upozorneni neobsahuji data z dumpu" "! grep -l '⚠️\\|obnoveno' '$SIM_OUTBOX'/*.json | xargs grep -q 'Jana Testovaci\\|zakaznik.test\\|INSERT INTO'"
 over "priloha e-mailu se zalohou je sifrovana (base64 'Salted__')" "grep -l 'attachments' '$SIM_OUTBOX'/*.json | head -1 | xargs grep -q '\"content\":\"U2FsdGVkX1'"
+
+echo "9) vlastni nahravani na Disk (nahrat-na-disk.sh)"
+rm -f "$SIM_DRIVE"/*
+SIM_RCLONE=fail zaloha; kod=$?
+over "selhani nahrani zalohu nerusi (kod 0, zaloha ulozena)" "[ $kod -eq 0 ] && [ -s '$K/zalohy/$dnes' ] && [ \$(na_disku) -eq 0 ]"
+SIM_RCLONE=fail nahrat; kod=$?
+over "samotne nahrani pri vypadku Disku skonci chybou" "[ $kod -ne 0 ] && tail -1 '$TMP/disk.log' | grep -q CHYBA"
+for d in 01 02 03; do cp "$K/zalohy/$dnes" "$K/zalohy/detskekrucky-2001-02-$d.sql.gz.aes"; done
+nahrat; kod=$?
+over "dalsi beh dozene vsechny chybejici dny" "[ $kod -eq 0 ] && [ \$(na_disku) -eq 4 ] && cmp -s '$K/zalohy/$dnes' '$SIM_DRIVE/$dnes'"
+rm -f "$K"/zalohy/detskekrucky-2001-*.aes "$SIM_DRIVE"/detskekrucky-2001-*.aes
+for i in $(seq -w 1 20); do echo stara > "$SIM_DRIVE/detskekrucky-2000-01-$i.sql.gz.aes"; done
+SIM_RCLONE=fail nahrat
+over "pri selhani nahrani se na Disku nic nemaze" "[ \$(na_disku) -eq 21 ]"
+nahrat
+over "stare kopie smazany, ale 14 nejnovejsich zustava" "[ \$(na_disku) -eq 14 ] && [ -e '$SIM_DRIVE/$dnes' ] && [ -e '$SIM_DRIVE/detskekrucky-2000-01-08.sql.gz.aes' ] && [ ! -e '$SIM_DRIVE/detskekrucky-2000-01-07.sql.gz.aes' ]"
+rm -f "$SIM_DRIVE"/*; for i in $(seq -w 1 5); do echo stara > "$SIM_DRIVE/detskekrucky-2000-01-$i.sql.gz.aes"; done
+nahrat
+over "kdyz nove zalohy nejsou, stare kopie se nemazou pod minimum" "[ \$(na_disku) -eq 6 ]"
 
 echo
 echo "Testu: $TESTU, selhalo: $SELHANI"

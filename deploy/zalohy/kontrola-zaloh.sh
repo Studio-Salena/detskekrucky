@@ -6,7 +6,7 @@
 #   lokalni      - na serveru je sifrovana zaloha mladsi nez MAX_STARI_MISTNI_H, ma rozumnou
 #                  velikost a jde desifrovat az do konce dumpu,
 #   mimo_server  - na Google Drive je soubor se STEJNYM MD5 jako nektera mistni zaloha mladsi nez
-#                  MAX_STARI_MIMO_H (nahrava zaloha-gdrive.sh ve 4:00; kontrola tedy pozna i jeho
+#                  MAX_STARI_MIMO_H (nahrava nahrat-na-disk.sh po zaloze a kazdou hodinu; kontrola tedy pozna i jeho
 #                  selhani nebo vypadek, aniz by se do nej zasahovalo).
 # Nic nemaze ani nemeni na zalohach. Do zprav jde jen stari, velikost a nazev souboru.
 set -uo pipefail
@@ -73,7 +73,7 @@ else
     if [ -n "$SHODA" ]; then
       MIMO="ok"; MIMO_TEXT="Na Google Drive je shodná kopie zálohy $SHODA."
     else
-      MIMO_TEXT="Na Google Drive chybí kopie zálohy mladší než $MAX_STARI_MIMO_H h (nebo se neshoduje se zálohou na serveru). Nahrávání (zaloha-gdrive.sh ve 4:00) pravděpodobně selhalo."
+      MIMO_TEXT="Na Google Drive chybí kopie zálohy mladší než $MAX_STARI_MIMO_H h (nebo se neshoduje se zálohou na serveru). Nahrávání (nahrat-na-disk.sh, záznam v disk.log na serveru) pravděpodobně selhává."
     fi
   fi
 fi

@@ -1,0 +1,5 @@
+# Detske krucky - kopie zaloh na Google Drive (vlastni, nezavisle na Rezzumu).
+# Kazdou hodinu: nahraje chybejici zalohy (po zaloze ve 3:00 to dela uz zaloha.sh sama).
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+5 * * * * root /root/zaloha-detskekrucky/nahrat-na-disk.sh >> /root/zaloha-detskekrucky/disk.log 2>&1

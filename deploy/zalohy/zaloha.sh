@@ -1,8 +1,8 @@
 #!/bin/bash
 # Denni automaticka zaloha databaze Detske krucky (cron roota 3:00).
 # SIFROVANA: pg_dump | gzip | openssl AES-256 (PBKDF2, 600 000 iteraci). Nesifrovany soubor
-# nikde nevznika - ani lokalne, ani na Google Drive (zaloha-gdrive.sh ve 4:00 kopiruje obsah
-# slozky zalohy/), ani v e-mailu.
+# nikde nevznika - ani lokalne, ani na Google Drive (vlastni nahrat-na-disk.sh hned po zaloze
+# a pak kazdou hodinu kopiruje obsah slozky zalohy/), ani v e-mailu.
 # Heslo: $ZALOHA_KOREN/.heslo-sifrovani (jen root); kopie MIMO server u majitelky.
 # Desifrovani:
 #   openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in detskekrucky-DATUM.sql.gz.aes -pass file:HESLO | gunzip > zaloha.sql
@@ -66,6 +66,14 @@ upozornit zaloha ok "záloha databáze" "Denní záloha databáze se znovu vytv�
 KROK="mazání záloh starších 30 dní"
 find "$ADRESAR" \( -name 'detskekrucky-*.sql.gz.aes' -o -name 'detskekrucky-*.sql.gz' \) -mtime +30 -delete
 trap - ERR
+
+# Kopie na Google Drive (vlastni skript, ne Rezzum). Selhani zalohu nerusi - hodinovy cron
+# nahrani zopakuje a chybejici kopii nahlasi kontrola-zaloh.sh.
+if [ -x "$ZALOHA_KOREN/nahrat-na-disk.sh" ]; then
+  "$ZALOHA_KOREN/nahrat-na-disk.sh" || loguj "kopie na Google Drive se zatim nepodarila, zkusi se znovu za hodinu"
+else
+  loguj "CHYBA: chybi $ZALOHA_KOREN/nahrat-na-disk.sh - kopie na Google Drive se nenahrala"
+fi
 
 if [ "${BEZ_EMAILU:-}" = "1" ]; then
   loguj "zaloha $DATUM (sifrovana), velikost ${VELIKOST_KB}kB, e-mail vynechan (test)"

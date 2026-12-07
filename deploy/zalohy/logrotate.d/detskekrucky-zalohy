@@ -1,4 +1,4 @@
-/root/zaloha-detskekrucky/cron.log /root/zaloha-detskekrucky/kontrola.log {
+/root/zaloha-detskekrucky/cron.log /root/zaloha-detskekrucky/kontrola.log /root/zaloha-detskekrucky/disk.log {
     monthly
     rotate 12
     compress
