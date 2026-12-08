@@ -27,6 +27,7 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { SOUBORY, OVEROVACI_VZORY, GENEROVANE_VZORY, ZAKAZANE_VZORY, ZAKAZANY_OBSAH, NE_ODKAZY } = require('./verejne-soubory');
 const katalog = require('./katalog');
+const googleFeed = require('./googleFeed');
 const oteviraciDoba = require('./oteviraciDoba');
 
 const KOREN = path.resolve(__dirname, '..', '..');
@@ -204,6 +205,12 @@ function zkontrolovat(vystup, { koren = KOREN, povolene = povoleneSoubory(koren)
     pocetOdkazu++;
     if (!odkaz || !existujeNaWebu(odkaz.cesta, mnozina)) zaznamenat(odkaz ? odkaz.cesta : m[1], 'sitemap.xml (<loc>)');
   }
+  // Feed pro Google Merchant Center: každý odkaz na produkt musí vést na vygenerovanou stránku
+  for (const m of (obsahy.get('google-merchant.xml') || '').matchAll(/<(?:g:link|link)>\s*([^<\s]+)\s*<\/(?:g:link|link)>/g)) {
+    const odkaz = prevestOdkaz(m[1].replace(/&amp;/g, '&'), 'google-merchant.xml');
+    pocetOdkazu++;
+    if (!odkaz || !existujeNaWebu(odkaz.cesta, mnozina)) zaznamenat(odkaz ? odkaz.cesta : m[1], 'google-merchant.xml (<g:link>)');
+  }
   // Odkazy na web z e-mailů, faktur a backendu (lib/, routes/, index.js) - tyhle soubory se
   // nepublikují, ale musí na webu najít, na co odkazují (logo v e-mailu, VOP…)
   for (const zdroj of ['lib', 'routes', 'index.js']) {
@@ -336,6 +343,13 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
       else {
         const statickySitemap = fs.readFileSync(path.join(zdroj, 'sitemap.xml'), 'utf8');
         const vysledek = katalog.generovat(data, vystup, { indexovat: katalog.INDEXOVAT, predchozi, statickySitemap });
+        // Feed pro Google Merchant Center ze stejného exportu; chyba = nic se nenasadí (zůstane minulý feed)
+        const feed = googleFeed.sestavitFeed(data, predchozi, { povolitPokles: p.povolitPokles });
+        for (const v of feed.varovani) log(`  ⚠ ${v}`);
+        if (feed.chyby.length) throw new Error(`Feed Google Merchant Center: ${feed.chyby.slice(0, 5).join(' ')}${feed.chyby.length > 5 ? ` (a ${feed.chyby.length - 5} dalších)` : ''}`);
+        fs.writeFileSync(path.join(vystup, googleFeed.SOUBOR), feed.xml);
+        vysledek.pocty.feed_polozky = feed.pocty.polozky;
+        vysledek.feed = feed.pocty;
         const doba = p.oteviraci ? pouzitOteviraciDobu(vystup, oteviraci, predchozi, log) : null;
         const manifest = {
           verze_formatu: katalog.VERZE_FORMATU,
@@ -344,6 +358,7 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
           indexovat: katalog.INDEXOVAT,
           otisk: otiskWebu(vystup),
           pocty: vysledek.pocty,
+          feed: vysledek.feed,
           ...(p.oteviraci ? { oteviraci_doba: doba } : {}),
           stranky: vysledek.stranky
         };
@@ -365,6 +380,8 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
   if (infoKatalogu) {
     const c = infoKatalogu.manifest.pocty;
     log(`  + vygenerováno: ${c.kategorie} kategorií, ${c.modely} produktů (${c.modely_v_nabidce} v nabídce, ${c.vyprodane} vyprodaných), ${c.presmerovani} přesměrování, katalog-verze.json${infoKatalogu.manifest.indexovat ? '' : ' – zkušební provoz: noindex, mimo sitemap'}`);
+    const f = infoKatalogu.manifest.feed;
+    log(`  + ${googleFeed.SOUBOR}: ${f.polozky} velikostí (${f.skladem} skladem, ${f.vyprodano} vyprodaných, ${f.s_gtin} s GTIN); vynecháno ${f.vynechano_dodavatel} u dodavatele, ${f.vynechano_bez_fotky} bez fotky`);
   }
   log(`Souborů: ${soubory.length}, statické ${(celkem / 1024 / 1024).toFixed(2)} MB, zkontrolovaných místních odkazů: ${pocetOdkazu}`);
   if (vse.length) {

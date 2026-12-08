@@ -59,7 +59,8 @@ const OVEROVACI_VZORY = [
 const GENEROVANE_VZORY = [
   /^kategorie\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\/index\.html$/,
   /^produkt\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\/index\.html$/,
-  /^katalog-verze\.json$/
+  /^katalog-verze\.json$/,
+  /^google-merchant\.xml$/ // feed pro Google Merchant Center (scripts/web/googleFeed.js)
 ];
 
 // Pojistka navíc: tyhle cesty nesmí být ve výsledném balíčku nikdy, ani omylem

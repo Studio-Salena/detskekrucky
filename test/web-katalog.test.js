@@ -51,6 +51,8 @@ const tmp = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const uklid = d => fs.rmSync(d, { recursive: true, force: true });
 const precist = (d, s) => fs.readFileSync(path.join(d, s), 'utf8');
 const jsonLd = html => [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(m => JSON.parse(m[1]));
+// Velikost jako varianta ProductGroup (stejné ID, odkaz, cena a dostupnost jako feed Google Merchant Center)
+const varianta = (skupina, velikost) => skupina.hasVariant.find(v => v.size === String(velikost));
 
 // --- export: pravidla jako e-shop ---------------------------------------------------
 test('export: dostupnost a cena přesně podle e-shopu', () => {
@@ -91,7 +93,7 @@ function vygenerovat(data, moznosti = {}) {
   return { vystup, vysledek };
 }
 
-test('produkt skladem: text, nákup a strukturovaná data říkají totéž (InStock, AggregateOffer)', () => {
+test('produkt skladem: text, nákup a strukturovaná data po velikostech říkají totéž (ProductGroup)', () => {
   const { vystup } = vygenerovat(exportZ());
   try {
     const html = precist(vystup, 'produkt/froddo-autumn/index.html');
@@ -103,11 +105,15 @@ test('produkt skladem: text, nákup a strukturovaná data říkají totéž (InS
     assert.match(html, /<li class="vyprodano"[^>]*>30</);
     assert.match(html, /<link rel="canonical" href="https:\/\/www\.detskekrucky\.cz\/produkt\/froddo-autumn\/">/);
     const [produkt, drobecky] = jsonLd(html);
-    assert.equal(produkt['@type'], 'Product');
-    assert.equal(produkt.offers['@type'], 'AggregateOffer');
-    assert.equal(produkt.offers.lowPrice, 1490);
-    assert.equal(produkt.offers.highPrice, 1590);
-    assert.equal(produkt.offers.availability, 'https://schema.org/InStock');
+    assert.equal(produkt['@type'], 'ProductGroup');
+    assert.equal(produkt.productGroupID, 'DK-1');
+    assert.deepEqual(produkt.variesBy, ['https://schema.org/size']);
+    assert.deepEqual(produkt.hasVariant.map(v => [v.sku, v.offers.price, v.offers.availability.replace('https://schema.org/', '')]),
+      [['DK-1-24', 1490, 'InStock'], ['DK-1-29', 1590, 'BackOrder'], ['DK-1-30', 1590, 'OutOfStock']]);
+    assert.equal(varianta(produkt, 24).url, 'https://www.detskekrucky.cz/produkt/froddo-autumn/?velikost=24');
+    assert.equal(varianta(produkt, 24).offers.url, varianta(produkt, 24).url);
+    assert.equal(varianta(produkt, 24).name, 'Froddo Autumn Black, velikost 24');
+    assert.equal(varianta(produkt, 24).gtin, undefined); // EAN ve skladu není
     assert.equal(produkt.brand.name, 'Froddo');
     assert.deepEqual(drobecky.itemListElement.map(i => i.name), ['Úvod', 'E-shop', 'Celoroční botičky', 'Froddo Autumn Black']);
   } finally { uklid(vystup); }
@@ -120,9 +126,9 @@ test('produkt jen u dodavatele: BackOrder, text s dodací lhůtou, nákup povole
     assert.match(html, /U dodavatele – odešleme do 7–14 dnů/);
     assert.match(html, /<div data-nakup>/);
     const [produkt] = jsonLd(html);
-    assert.equal(produkt.offers['@type'], 'Offer');
-    assert.equal(produkt.offers.price, 990);
-    assert.equal(produkt.offers.availability, 'https://schema.org/BackOrder');
+    assert.equal(varianta(produkt, 25).offers['@type'], 'Offer');
+    assert.equal(varianta(produkt, 25).offers.price, 990);
+    assert.equal(varianta(produkt, 25).offers.availability, 'https://schema.org/BackOrder');
     assert.match(html, /<s class="puvodni" data-puvodni>1 290 Kč<\/s>/);
   } finally { uklid(vystup); }
 });
@@ -135,7 +141,7 @@ test('vyprodaný produkt: stránka zůstává s pravdivým stavem, bez nákupu, 
     assert.match(html, /<div data-nakup hidden>/);
     assert.match(html, /<div data-dotaz>/);
     assert.match(html, /href="\/kategorie\/celorocni-boticky\/"/);
-    assert.equal(jsonLd(html)[0].offers.availability, 'https://schema.org/OutOfStock');
+    assert.equal(varianta(jsonLd(html)[0], 26).offers.availability, 'https://schema.org/OutOfStock');
   } finally { uklid(vystup); }
 });
 
@@ -212,10 +218,10 @@ test('změna ceny a dostupnosti v adminu: stránka, JSON-LD i lastmod se změní
   try {
     const froddo = precist(druhy.vystup, 'produkt/froddo-autumn/index.html');
     assert.match(froddo, /data-cena>od 1 390 Kč</);
-    assert.equal(jsonLd(froddo)[0].offers.lowPrice, 1390);
+    assert.equal(varianta(jsonLd(froddo)[0], 24).offers.price, 1390);
     const capacky = precist(druhy.vystup, 'produkt/capacky-mini/index.html');
     assert.match(capacky, /U dodavatele – odešleme do 7–14 dnů/);
-    assert.equal(jsonLd(capacky)[0].offers.availability, 'https://schema.org/BackOrder');
+    assert.equal(jsonLd(capacky)[0].hasVariant[0].offers.availability, 'https://schema.org/BackOrder');
     const st = druhy.vysledek.stranky;
     assert.notEqual(st['/produkt/froddo-autumn/'].lastmod, '2026-11-01');
     // stránka, které se změna netýká, si nechá původní datum (vyprodaná bota se změnila taky -

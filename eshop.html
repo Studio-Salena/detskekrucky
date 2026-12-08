@@ -2780,7 +2780,19 @@ function otevritDetailZAdresy() {
     scrollToProducts();
     return;
   }
-  if (!modal.classList.contains('open') || !aktivniProdukt || aktivniProdukt.slug !== slug) openDetail(p.klic, { zHistorie: true });
+  if (!modal.classList.contains('open') || !aktivniProdukt || aktivniProdukt.slug !== slug) {
+    openDetail(p.klic, { zHistorie: true });
+    predvybratVelikostZAdresy();
+  }
+}
+
+// ?produkt=slug&velikost=20 (odkaz z produktové stránky / feedu Google Merchant Center):
+// velikost v nabídce se v detailu rovnou vybere; vyprodaná zůstane jen zobrazená
+function predvybratVelikostZAdresy() {
+  const vel = katalogStav && katalogStav.velikost;
+  if (!vel || !aktivniProdukt) return;
+  const btn = document.querySelector(`#detailSizes .size-btn[data-velikost="${Number(vel)}"]:not([disabled])`);
+  if (btn) vybrVelikost(Number(vel), btn, false);
 }
 
 window.addEventListener('popstate', () => {

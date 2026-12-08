@@ -159,7 +159,8 @@ const TEXT_VELIKOSTI = { skladem: 'skladem', dodavatel: 'u dodavatele (7–14 dn
 function cenaHtml(m) {
   if (m.cena == null) return '';
   const zaklad = `${m.cena_od ? 'od ' : ''}${cena(m.cena)}`;
-  return `<span data-cena>${esc(zaklad)}</span>${m.cena_puvodni ? ` <s class="puvodni" data-puvodni>${esc(cena(m.cena_puvodni))}</s>` : ''}`;
+  // Prvek přeškrtnuté ceny je vždy (skrytý bez slevy) - předvybraná velikost ho může ukázat
+  return `<span data-cena>${esc(zaklad)}</span> ${m.cena_puvodni ? `<s class="puvodni" data-puvodni>${esc(cena(m.cena_puvodni))}</s>` : '<s class="puvodni" data-puvodni hidden></s>'}`;
 }
 
 function vlastnostiRadky(m) {
@@ -210,6 +211,7 @@ h1{font-size:1.9rem;line-height:1.2;margin:0 0 8px}
 .dostupnost{font-weight:700;margin:4px 0 12px}.dostupnost.skladem{color:var(--sage-dark)}.dostupnost.dodavatel{color:var(--modra)}.dostupnost.vyprodano{color:var(--brown-dark)}
 .velikosti{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 16px;padding:0;list-style:none}.velikosti li{border:1px solid var(--tan-light);background:#fff;border-radius:10px;padding:4px 10px;font-weight:700}
 .velikosti li.dodavatel{border-style:dashed}.velikosti li.vyprodano{color:#aaa;text-decoration:line-through;background:#f3efea}
+.velikosti li.vybrana{border:2px solid var(--brown);box-shadow:0 0 0 2px #f1dcda}.vybrana-velikost{font-weight:700;margin:-8px 0 14px}.vybrana-velikost.skladem{color:var(--sage-dark)}.vybrana-velikost.dodavatel{color:var(--modra)}.vybrana-velikost.vyprodano{color:var(--brown-dark)}
 .tlacitko{display:inline-block;background:var(--brown);color:#fff;text-decoration:none;font-weight:800;padding:13px 26px;border-radius:26px}.tlacitko:hover{background:var(--brown-dark)}
 .tlacitko.vedlejsi{background:#fff;color:var(--brown-dark);border:2px solid var(--brown)}
 .poznamka{font-size:.88rem;color:var(--text-light);margin-top:10px}
@@ -284,8 +286,25 @@ function schemaProduktu(m, nazevKategorie) {
     ...(m.popis ? { description: m.popis.slice(0, 5000) } : {}),
     ...(nazevKategorie ? { category: nazevKategorie } : {})
   };
+  const prodejce = { '@type': 'Organization', name: 'Dětské krůčky', url: WEB + '/' };
+  // Velikosti jako varianty se stejným ID, odkazem, cenou a dostupností jako feed pro
+  // Google Merchant Center (scripts/web/googleFeed.js) - Google je porovnává se stránkou
+  if (Number.isInteger(m.model_id) && m.velikosti.length) {
+    const { '@type': _typ, ...zaklad } = produkt;
+    return {
+      ...zaklad, '@type': 'ProductGroup', productGroupID: `DK-${m.model_id}`, variesBy: ['https://schema.org/size'],
+      hasVariant: m.velikosti.map(v => {
+        const adresa = `${WEB}${adresaProduktu(m.slug)}?velikost=${v.velikost}`;
+        return {
+          '@type': 'Product', sku: `DK-${m.model_id}-${v.velikost}`, name: `${plnyNazev(m)}, velikost ${textVelikosti(m.kategorie, v.velikost)}`,
+          size: textVelikosti(m.kategorie, v.velikost), ...(v.gtin ? { gtin: v.gtin } : {}), url: adresa,
+          ...(m.fotky.length ? { image: m.fotky[0].url } : {}),
+          offers: { '@type': 'Offer', priceCurrency: 'CZK', price: v.cena, availability: TEXT_DOSTUPNOSTI[v.stav].schema, itemCondition: 'https://schema.org/NewCondition', url: adresa, seller: prodejce }
+        };
+      })
+    };
+  }
   if (m.cena != null) {
-    const prodejce = { '@type': 'Organization', name: 'Dětské krůčky', url: WEB + '/' };
     produkt.offers = m.cena_od
       ? { '@type': 'AggregateOffer', priceCurrency: 'CZK', lowPrice: m.cena, highPrice: m.cena_do, offerCount: nabidka.length || m.velikosti.length, availability: d.schema, url: WEB + adresaProduktu(m.slug), seller: prodejce }
       : { '@type': 'Offer', priceCurrency: 'CZK', price: m.cena, availability: d.schema, itemCondition: 'https://schema.org/NewCondition', url: WEB + adresaProduktu(m.slug), seller: prodejce };
@@ -311,15 +330,42 @@ function kartaHtml(m) {
 </a>`;
 }
 
-// Dočtení aktuálního stavu po načtení stránky (bez API zůstane vygenerovaný obsah)
-function skriptDocteni(slug, kategorie) {
+// Dočtení aktuálního stavu po načtení stránky (bez API zůstane vygenerovaný obsah).
+// ?velikost=<v> (odkaz z feedu Google Merchant Center) velikost předvybere: zvýrazní ji,
+// ukáže její cenu a stav a pošle ji do e-shopu, kde je v detailu boty rovnou vybraná.
+function skriptDocteni(m) {
+  const { slug, kategorie } = m;
+  const velikosti = m.velikosti.map(v => ({ velikost: v.velikost, stav: v.stav, cena: v.cena, cena_puvodni: v.cena_puvodni }));
   return `<script>
 (function () {
   var MESICE = ${jsonDoSkriptu(KATEGORIE_V_MESICICH.includes(kategorie))};
   var TEXT = ${jsonDoSkriptu(Object.fromEntries(Object.entries(TEXT_DOSTUPNOSTI).map(([k, v]) => [k, v.text])))};
   var VEL = ${jsonDoSkriptu(TEXT_VELIKOSTI)};
+  var SLUG = ${jsonDoSkriptu(slug)};
   function kc(c) { return Number(c).toLocaleString('cs-CZ').replace(/\\u00a0/g, ' ') + ' Kč'; }
   function velText(v) { if (!MESICE) return String(v); var n = Number(v); return n > 0 && n % 6 === 0 ? (n - 6) + '–' + n + ' měsíců' : n + ' ' + (n >= 2 && n <= 4 ? 'měsíce' : n === 1 ? 'měsíc' : 'měsíců'); }
+  var VYBRANA = (function () { var q = new URLSearchParams(location.search).get('velikost'); var n = Number(q); return q && Number.isInteger(n) && n > 0 && n <= 60 ? n : null; })();
+  function vyznacit(velikosti) {
+    if (VYBRANA === null) return;
+    var v = velikosti.filter(function (x) { return x.velikost === VYBRANA; })[0];
+    var info = document.querySelector('[data-vybrana]');
+    if (!v || !info) return;
+    document.querySelectorAll('[data-velikosti] li').forEach(function (li) {
+      var je = Number(li.getAttribute('data-velikost')) === VYBRANA;
+      li.classList.toggle('vybrana', je);
+      if (je) li.setAttribute('aria-current', 'true'); else li.removeAttribute('aria-current');
+    });
+    var c = document.querySelector('[data-cena]');
+    if (c) c.textContent = kc(v.cena);
+    var p = document.querySelector('[data-puvodni]');
+    if (p) { p.hidden = !v.cena_puvodni; p.textContent = v.cena_puvodni ? kc(v.cena_puvodni) : ''; }
+    info.textContent = (MESICE ? 'Věk ' : 'Velikost ') + velText(v.velikost) + ': ' + VEL[v.stav] + (v.stav === 'vyprodano' ? ' – vyberte prosím jinou velikost' : '');
+    info.className = 'vybrana-velikost ' + v.stav;
+    info.hidden = false;
+    var koupit = document.querySelector('[data-koupit]');
+    if (koupit) koupit.href = '/eshop.html?produkt=' + encodeURIComponent(SLUG) + (v.stav === 'vyprodano' ? '' : '&velikost=' + v.velikost);
+  }
+  vyznacit(${jsonDoSkriptu(velikosti)});
   fetch(${jsonDoSkriptu(API + '/katalog/model/')} + ${jsonDoSkriptu(slug)}, { credentials: 'omit' }).then(function (r) {
     // Stažený model = 404 s JSON odpovědí endpointu; jiná 404 (např. starší backend bez
     // endpointu vrátí HTML) nic nemění a zůstane vygenerovaný obsah
@@ -337,18 +383,19 @@ function skriptDocteni(slug, kategorie) {
     var c = document.querySelector('[data-cena]');
     if (c && m.cena != null) c.textContent = (m.cena_od ? 'od ' : '') + kc(m.cena);
     var p = document.querySelector('[data-puvodni]');
-    if (p) { if (m.cena_puvodni) p.textContent = kc(m.cena_puvodni); else p.remove(); }
+    if (p) { p.hidden = !m.cena_puvodni; p.textContent = m.cena_puvodni ? kc(m.cena_puvodni) : ''; }
     var dost = document.querySelector('[data-dostupnost]');
     if (dost) { dost.textContent = TEXT[m.dostupnost]; dost.className = 'dostupnost ' + m.dostupnost; }
     var ul = document.querySelector('[data-velikosti]');
     if (ul) {
       ul.innerHTML = '';
-      m.velikosti.forEach(function (v) { var li = document.createElement('li'); li.className = v.stav; li.textContent = velText(v.velikost); li.title = VEL[v.stav]; ul.appendChild(li); });
+      m.velikosti.forEach(function (v) { var li = document.createElement('li'); li.className = v.stav; li.setAttribute('data-velikost', v.velikost); li.textContent = velText(v.velikost); li.title = VEL[v.stav]; ul.appendChild(li); });
     }
     var vyprodano = m.dostupnost === 'vyprodano';
     if (nakup) nakup.hidden = vyprodano;
     var dotaz = document.querySelector('[data-dotaz]');
     if (dotaz) dotaz.hidden = !vyprodano;
+    vyznacit(m.velikosti);
   }).catch(function () {});
 })();
 </script>
@@ -374,8 +421,8 @@ function strankaProduktu(m, ctx) {
     <h1>${esc(m.nazev)}</h1>
     <div class="cena">${cenaHtml(m)}</div>
     <div data-stav-modelu><div class="dostupnost ${d.trida}" data-dostupnost>${esc(d.text)}</div></div>
-    ${m.velikosti.length ? `<div>Velikosti:</div><ul class="velikosti" data-velikosti>${m.velikosti.map(v => `<li class="${v.stav}" title="${escAttr(TEXT_VELIKOSTI[v.stav])}">${esc(textVelikosti(m.kategorie, v.velikost))}</li>`).join('')}</ul>` : ''}
-    <div data-nakup${vyprodano ? ' hidden' : ''}><a class="tlacitko" href="/eshop.html?produkt=${encodeURIComponent(m.slug)}">Vybrat velikost a koupit</a>
+    ${m.velikosti.length ? `<div>Velikosti:</div><ul class="velikosti" data-velikosti>${m.velikosti.map(v => `<li class="${v.stav}" data-velikost="${v.velikost}" title="${escAttr(TEXT_VELIKOSTI[v.stav])}">${esc(textVelikosti(m.kategorie, v.velikost))}</li>`).join('')}</ul><p class="vybrana-velikost" data-vybrana hidden></p>` : ''}
+    <div data-nakup${vyprodano ? ' hidden' : ''}><a class="tlacitko" data-koupit href="/eshop.html?produkt=${encodeURIComponent(m.slug)}">Vybrat velikost a koupit</a>
       <p class="poznamka">Aktuální cenu a dostupnost ověříme při odeslání objednávky. S velikostí rádi poradíme na <a href="tel:773517733">773 517 733</a>.</p></div>
     <div data-dotaz${vyprodano ? '' : ' hidden'}><p>Tuhle botičku teď nemáme. Zeptejte se, kdy bude znovu, nebo vyberte z podobných.</p>
       <a class="tlacitko vedlejsi" href="mailto:info@detskekrucky.cz?subject=${encodeURIComponent('Dotaz: ' + plnyNazev(m))}">Zeptat se e-mailem</a>${kat ? ` <a class="tlacitko vedlejsi" href="${escAttr(adresaKategorie(kat.slug))}">${esc(kat.nazev)}</a>` : ''}</div>
@@ -393,7 +440,7 @@ ${podobne.length ? `<section class="oddil"><h2>Mohlo by se vám líbit</h2><div 
     obrazek: hlavni && hlavni.url,
     obsah,
     jsonLd: [schemaProduktu(m, kat && kat.nazev), drobeckySchema(drobecky)],
-    extraSkript: skriptDocteni(m.slug, m.kategorie),
+    extraSkript: skriptDocteni(m),
     dkStranka: '/produkt/'
   });
 }
@@ -514,5 +561,5 @@ function generovat(data, vystup, { indexovat = false, predchozi = null, staticky
 
 module.exports = {
   VERZE_FORMATU, WEB, INDEXOVAT, nacistExport, nacistPredchozi, overitExport, generovat,
-  strankaProduktu, strankaKategorie, schemaProduktu, textVelikosti, TEXT_DOSTUPNOSTI, esc, jsonDoSkriptu
+  strankaProduktu, strankaKategorie, schemaProduktu, textVelikosti, TEXT_DOSTUPNOSTI, esc, jsonDoSkriptu, KATEGORIE_V_MESICICH
 };
