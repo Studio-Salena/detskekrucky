@@ -21,7 +21,7 @@ function radkyDb() {
       { slug: 'prazdna', nazev: 'Prázdná', popis: '', poradi: 3, obrazek_url: null }
     ],
     modely: [
-      { id: 1, slug: 'froddo-autumn', znacka: 'Froddo', nazev: 'Autumn Black', kategorie: 'celorocni-boticky', barefoot: true, sirka: ['normalni'], nart: [], zapinani: ['suchy_zip'], membrana: false, material: 'kuze', proc_jsme_vybrali: ['Ohebná podrážka'] },
+      { id: 1, slug: 'froddo-autumn', znacka: 'Froddo', nazev: 'Autumn Black', kategorie: 'celorocni-boticky', pohlavi: 'vse', barefoot: true, sirka: ['normalni'], nart: [], zapinani: ['suchy_zip'], membrana: false, material: 'kuze', proc_jsme_vybrali: ['Ohebná podrážka'] },
       { id: 2, slug: 'beda-zuzi', znacka: 'Beda', nazev: 'Zuzi', kategorie: 'celorocni-boticky', barefoot: true, sirka: [], nart: [], zapinani: [], proc_jsme_vybrali: [] },
       { id: 3, slug: 'vyprodana-bota', znacka: 'Koel', nazev: 'Vyprodaná', kategorie: 'celorocni-boticky', sirka: [], nart: [], zapinani: [], proc_jsme_vybrali: [] },
       { id: 4, slug: 'capacky-mini', znacka: 'Mini', nazev: 'Capáčky <b>mini</b>', kategorie: 'capacky', sirka: [], nart: [], zapinani: [], proc_jsme_vybrali: [] },
@@ -281,7 +281,10 @@ async function sestavitS(argv, env = {}) {
   const githubOutput = path.join(obal, 'output.txt');
   fs.writeFileSync(githubOutput, '');
   const chyby = [];
-  const kod = await main([vystup, ...argv], { log: () => {}, chyba: t => chyby.push(t), env: { GITHUB_OUTPUT: githubOutput, ...env }, nacitani: { pokusy: 2, prodleva: 10, casovyLimit: 800 } });
+  // věkové skupiny pro feed Google Merchant Center (povinné s --katalog)
+  const skupiny = path.join(obal, 'vekove-skupiny.json');
+  fs.writeFileSync(skupiny, JSON.stringify({ vekoveSkupiny: [{ nazev: 'První krůčky', od: 17, do: 21 }, { nazev: 'Batolata', od: 22, do: 25 }, { nazev: 'Předškoláci', od: 26, do: 30 }, { nazev: 'Školáci', od: 31, do: 42 }] }));
+  const kod = await main([vystup, ...argv, '--vekove-skupiny', skupiny], { log: () => {}, chyba: t => chyby.push(t), env: { GITHUB_OUTPUT: githubOutput, ...env }, nacitani: { pokusy: 2, prodleva: 10, casovyLimit: 800 } });
   return { kod, vystup, obal, chyby: chyby.join('\n'), output: fs.readFileSync(githubOutput, 'utf8') };
 }
 
@@ -371,6 +374,7 @@ test('workflow: hodinový plán, nasazení jen při změně, katalog z veřejné
   assert.match(wf, /schedule:\n\s+- cron: '17 \* \* \* \*'/);
   assert.match(wf, /--katalog https:\/\/detskekrucky1\.onrender\.com\/api\/katalog\/export/);
   assert.match(wf, /--predchozi https:\/\/www\.detskekrucky\.cz\/katalog-verze\.json/);
+  assert.match(wf, /--vekove-skupiny https:\/\/detskekrucky1\.onrender\.com\/api\/modely\/nastaveni-katalogu/);
   assert.match(wf, /JEN_PRI_ZMENE: \$\{\{ github\.event_name == 'schedule' \}\}/);
   for (const krok of ['Setup Pages', 'Upload artifact', 'Deploy to GitHub Pages']) {
     assert.match(wf, new RegExp(`- name: ${krok}\\n\\s+if: steps\\.sestaveni\\.outputs\\.nasadit == 'true'`), krok);

@@ -92,7 +92,7 @@ jobs:
           JEN_PRI_ZMENE: ${{ github.event_name == 'schedule' }}
           POVOLIT_POKLES: ${{ github.event_name == 'workflow_dispatch' && inputs.povolit_velky_pokles }}
         # Otevírací doba z adminu se přepíše i v index.html pro vyhledávače (scripts/web/oteviraciDoba.js).
-        run: node scripts/web/sestavit-web.js _site --zdroj "$ZDROJ" --katalog https://detskekrucky1.onrender.com/api/katalog/export --oteviraci https://detskekrucky1.onrender.com/api/nastaveni/oteviraci-doba --predchozi https://www.detskekrucky.cz/katalog-verze.json
+        run: node scripts/web/sestavit-web.js _site --zdroj "$ZDROJ" --katalog https://detskekrucky1.onrender.com/api/katalog/export --oteviraci https://detskekrucky1.onrender.com/api/nastaveni/oteviraci-doba --vekove-skupiny https://detskekrucky1.onrender.com/api/modely/nastaveni-katalogu --predchozi https://www.detskekrucky.cz/katalog-verze.json
       - name: Setup Pages
         if: steps.sestaveni.outputs.nasadit == 'true'
         uses: actions/configure-pages@v5

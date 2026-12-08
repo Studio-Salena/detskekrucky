@@ -44,19 +44,41 @@ const zkratit = (s, max) => (s.length > max ? s.slice(0, max - 1).replace(/\s+\S
 
 const textVelikosti = (m, v) => textVelikostiKategorie(m.kategorie, v);
 
-// Věková skupina podle Googlu: infant 3–12 měsíců, toddler 1–5 let, kids 5–13 let
-function vekovaSkupina(m, v) {
-  if (vMesicich(m)) return Number(v) <= 12 ? 'infant' : 'toddler';
-  return Number(v) <= 27 ? 'toddler' : 'kids';
+// age_group a gender jsou u obuvi pro neplacené zápisy Googlu povinné - a jen z doloženého údaje,
+// nic se neodhaduje (rozhodnutí 8. 12. 2026). Velikost bot bez jasného věku nebo modelu bez
+// pohlaví se do feedu zatím NEDÁVÁ (počet v manifestu a logu sestavení).
+//   - věk u bot: věkové skupiny majitelky podle velikosti (admin Modely bot -> Věk a pohlaví,
+//     veřejné GET /api/modely/nastaveni-katalogu). Převést jde jen skupina s jasným věkem:
+//     Batolata (1–3 roky) = toddler (1–5 let), Školáci = kids (5–13 let). První krůčky (mohou
+//     být i pod 1 rok), Předškoláci (3–6 let, přes hranici 5 let), jiné či přejmenované skupiny,
+//     velikost ve dvou skupinách s různým výsledkem a velikost mimo skupiny = bez jasného věku,
+//   - věk u capáčků: velikost je věk v měsících ("6–12 měsíců" = 6–12); jasný jen když celý
+//     rozsah leží v jedné skupině Googlu (newborn 0–3, infant 3–12, toddler 12–60 měsíců),
+//   - pohlaví: holčička / chlapeček / pro všechny z modelu; nevyplněné = bez jasného pohlaví.
+const VEK_ZE_SKUPINY = { batolata: 'toddler', skolaci: 'kids' };
+const VEK_V_MESICICH = [['newborn', 0, 3], ['infant', 3, 12], ['toddler', 12, 60]];
+const klicSkupiny = nazev => String(nazev || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+
+function vekovaSkupina(m, v, vekoveSkupiny) {
+  const n = Number(v);
+  if (vMesicich(m)) {
+    const [od, doo] = n > 0 && n % 6 === 0 ? [n - 6, n] : [n, n]; // stejně jako textVelikosti
+    const shoda = VEK_V_MESICICH.filter(([, a, b]) => od >= a && doo <= b);
+    return shoda.length === 1 ? shoda[0][0] : null;
+  }
+  const skupiny = (vekoveSkupiny || []).filter(s => n >= Number(s.od) && n <= Number(s.do));
+  const hodnoty = new Set(skupiny.map(s => VEK_ZE_SKUPINY[klicSkupiny(s.nazev)] || null));
+  return skupiny.length && hodnoty.size === 1 && !hodnoty.has(null) ? [...hodnoty][0] : null;
 }
 
 /**
  * Položky feedu z exportu katalogu.
- * @returns {{ polozky: object[], vynechano: {dodavatel:number, bez_fotky:number}, chyby: string[] }}
+ * @param vekoveSkupiny věkové skupiny majitelky [{ nazev, od, do }]
+ * @returns {{ polozky: object[], vynechano: {dodavatel, bez_fotky, bez_veku, bez_pohlavi}, chyby: string[] }}
  */
-function polozkyFeedu(data) {
+function polozkyFeedu(data, { vekoveSkupiny = [] } = {}) {
   const chyby = [];
-  const vynechano = { dodavatel: 0, bez_fotky: 0 };
+  const vynechano = { dodavatel: 0, bez_fotky: 0, bez_veku: 0, bez_pohlavi: 0 };
   const kategorie = new Map((data.kategorie || []).map(k => [k.slug, k.nazev]));
   const polozky = [];
   const idcka = new Set();
@@ -85,6 +107,10 @@ function polozkyFeedu(data) {
       const pripona = !sVelikosti ? '' : vMesicich(m) ? `, věk ${velikostText}` : `, velikost ${velikostText}`;
       const sleva = v.cena_puvodni && v.cena_puvodni > v.cena;
       const gtin = platnyGtin(v.gtin);
+      const vek = bota ? vekovaSkupina(m, v.velikost, vekoveSkupiny) : null;
+      const pohlavi = bota ? POHLAVI[(m.vlastnosti || {}).pohlavi] || null : null;
+      if (bota && !vek) { vynechano.bez_veku++; continue; }
+      if (bota && !pohlavi) { vynechano.bez_pohlavi++; continue; }
       polozky.push({
         id,
         item_group_id: sVelikosti ? `DK-${m.model_id}` : null,
@@ -103,8 +129,8 @@ function polozkyFeedu(data) {
         product_type: nazevKategorie || null,
         size: sVelikosti ? velikostText : null,
         size_system: bota && !vMesicich(m) ? 'EU' : null,
-        gender: bota ? POHLAVI[(m.vlastnosti || {}).pohlavi] || 'unisex' : null,
-        age_group: bota ? vekovaSkupina(m, v.velikost) : null
+        gender: pohlavi,
+        age_group: vek
       });
     }
   }
@@ -137,9 +163,12 @@ ${polozky.map(p => `  <item>\n${radky(p)}\n  </item>`).join('\n')}
  * (na webu zůstane poslední platný feed).
  * @param predchozi manifest minulého nasazení (katalog-verze.json) - kontrola poklesu
  */
-function sestavitFeed(data, predchozi = null, { povolitPokles = false } = {}) {
-  const { polozky, vynechano, chyby } = polozkyFeedu(data);
+function sestavitFeed(data, predchozi = null, { povolitPokles = false, vekoveSkupiny = null } = {}) {
   const varovani = [];
+  if (!Array.isArray(vekoveSkupiny) || vekoveSkupiny.some(s => !s || !Number.isFinite(Number(s.od)) || !Number.isFinite(Number(s.do)))) {
+    return { xml: null, polozky: [], pocty: null, chyby: ['Chybí platné věkové skupiny (GET /api/modely/nastaveni-katalogu) - bez nich nejde doložit věk.'], varovani };
+  }
+  const { polozky, vynechano, chyby } = polozkyFeedu(data, { vekoveSkupiny });
   for (const p of polozky) {
     if (!p.id || !p.title || !p.link || !p.image_link || !/^\d+\.\d{2} CZK$/.test(p.price) || Number.parseFloat(p.price) <= 0) {
       chyby.push(`Položka ${p.id}: chybí povinný údaj nebo platná cena.`);
@@ -152,6 +181,8 @@ function sestavitFeed(data, predchozi = null, { povolitPokles = false } = {}) {
     if (povolitPokles) varovani.push(zprava + ' Povoleno ručně.'); else chyby.push(zprava + ' Pokud je to záměr, spusťte workflow ručně s povolením velkého poklesu.');
   }
   if (vynechano.bez_fotky) varovani.push(`Feed: ${vynechano.bez_fotky} velikostí bez fotky vynecháno.`);
+  if (vynechano.bez_veku) varovani.push(`Feed: ${vynechano.bez_veku} velikostí bot bez jasného věku vynecháno (věkové skupiny v adminu: Modely bot -> Věk a pohlaví).`);
+  if (vynechano.bez_pohlavi) varovani.push(`Feed: ${vynechano.bez_pohlavi} velikostí bot u modelů bez vyplněného pohlaví vynecháno.`);
   return {
     xml: chyby.length ? null : xmlFeedu(polozky),
     polozky,
@@ -161,11 +192,13 @@ function sestavitFeed(data, predchozi = null, { povolitPokles = false } = {}) {
       vyprodano: polozky.filter(p => p.availability === 'out_of_stock').length,
       s_gtin: polozky.filter(p => p.gtin).length,
       vynechano_dodavatel: vynechano.dodavatel,
-      vynechano_bez_fotky: vynechano.bez_fotky
+      vynechano_bez_fotky: vynechano.bez_fotky,
+      vynechano_bez_veku: vynechano.bez_veku,
+      vynechano_bez_pohlavi: vynechano.bez_pohlavi
     },
     chyby,
     varovani
   };
 }
 
-module.exports = { SOUBOR, sestavitFeed, polozkyFeedu, xmlFeedu, idPolozky, adresaVelikosti };
+module.exports = { SOUBOR, sestavitFeed, polozkyFeedu, xmlFeedu, idPolozky, adresaVelikosti, vekovaSkupina };

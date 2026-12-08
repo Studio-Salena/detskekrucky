@@ -96,7 +96,7 @@ const uklid = d => fs.rmSync(d, { recursive: true, force: true });
 const exportKatalogu = () => ({
   ...sestavitExport({
     kategorie: [{ slug: 'celorocni-boticky', nazev: 'Celoroční botičky', popis: '', poradi: 1, obrazek_url: null }],
-    modely: [{ id: 1, slug: 'froddo-autumn', znacka: 'Froddo', nazev: 'Autumn', kategorie: 'celorocni-boticky', sirka: [], nart: [], zapinani: [], proc_jsme_vybrali: [] }],
+    modely: [{ id: 1, slug: 'froddo-autumn', znacka: 'Froddo', nazev: 'Autumn', kategorie: 'celorocni-boticky', pohlavi: 'vse', sirka: [], nart: [], zapinani: [], proc_jsme_vybrali: [] }],
     produkty: [{ produkt_id: 10, model_id: 1, kategorie: 'celorocni-boticky', cena: 1490, cena_puvodni: null, popis: '', velikost: 24, pocet_kusu: 2, dostupnost: 'skladem' }],
     // s fotkou - bez ní by byl feed pro Google Merchant Center prázdný a sestavení by skončilo chybou
     fotky: [{ id: 1, produkt_id: 10, url: 'https://res.cloudinary.com/x/image/upload/a.jpg', alt: '', is_primary: true, position: 0 }], presmerovani: []
@@ -111,7 +111,8 @@ async function sestavit({ admin, predchozi, env = {}, oteviraci }) {
   const githubOutput = path.join(obal, 'output.txt');
   fs.writeFileSync(githubOutput, '');
   const argv = [vystup, '--katalog', soubor('export.json', exportKatalogu()), '--min-modelu', '1',
-    '--oteviraci', oteviraci || soubor('oteviraci.json', admin)];
+    '--oteviraci', oteviraci || soubor('oteviraci.json', admin),
+    '--vekove-skupiny', soubor('vekove-skupiny.json', { vekoveSkupiny: [{ nazev: 'První krůčky', od: 17, do: 21 }, { nazev: 'Batolata', od: 22, do: 25 }, { nazev: 'Předškoláci', od: 26, do: 30 }, { nazev: 'Školáci', od: 31, do: 42 }] })];
   if (predchozi) argv.push('--predchozi', soubor('minule.json', predchozi));
   const log = [], chyby = [];
   const kod = await main(argv, { log: t => log.push(t), chyba: t => chyby.push(t), env: { GITHUB_OUTPUT: githubOutput, ...env }, nacitani: { pokusy: 2, prodleva: 10, casovyLimit: 800 } });

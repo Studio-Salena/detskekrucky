@@ -25,6 +25,11 @@ function radkyDb() {
     presmerovani: []
   };
 }
+// Věkové skupiny: SKUPINY_ZIVE = nastavení majitelky na Renderu 8. 12. 2026 (překryvy jsou skutečné);
+// SKUPINY_TEST = vymyšlené skupiny jen pro testy mechaniky feedu (Bobux 18–25 v nich má jasný věk)
+const SKUPINY_ZIVE = [{ nazev: 'První krůčky', od: 17, do: 23 }, { nazev: 'Batolata', od: 22, do: 25 }, { nazev: 'Předškoláci', od: 26, do: 32 }, { nazev: 'Školáci', od: 32, do: 42 }];
+const SKUPINY_TEST = [{ nazev: 'Batolata', od: 17, do: 25 }, { nazev: 'Školáci', od: 26, do: 42 }];
+const feedZ = (data, predchozi = null, moznosti = {}) => googleFeed.sestavitFeed(data, predchozi, { vekoveSkupiny: SKUPINY_TEST, ...moznosti });
 const exportZ = (upravit = d => d) => ({ ...sestavitExport(upravit(radkyDb())), vygenerovano: '2026-12-08T12:00:00.000Z' });
 const polozka = (feed, id) => feed.polozky.find(p => p.id === id);
 const tmp = prefix => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -48,7 +53,7 @@ function polozkyXml(text) {
 }
 
 test('Bobux velikost 20 (skladem) a 21 (vyprodaná): stabilní ID, odkaz s velikostí, cena, dostupnost, bez EAN', () => {
-  const feed = googleFeed.sestavitFeed(exportZ());
+  const feed = feedZ(exportZ());
   assert.deepEqual(feed.chyby, []);
   const xml = polozkyXml(feed.xml);
   const v20 = xml.find(p => p.id === 'DK-189-20');
@@ -84,8 +89,8 @@ test('Bobux velikost 20 (skladem) a 21 (vyprodaná): stabilní ID, odkaz s velik
 });
 
 test('ID položky se nemění s cenou, skladem ani slugem (sloučení / přejmenování modelu)', () => {
-  const a = googleFeed.sestavitFeed(exportZ());
-  const b = googleFeed.sestavitFeed(exportZ(r => {
+  const a = feedZ(exportZ());
+  const b = feedZ(exportZ(r => {
     r.modely[0].slug = 'bobux-rover-arctic-navy';
     r.produkty.forEach(p => { p.cena = 1100; p.pocet_kusu = 5; });
     return r;
@@ -95,7 +100,7 @@ test('ID položky se nemění s cenou, skladem ani slugem (sloučení / přejmen
 });
 
 test('„u dodavatele“ se do feedu nedává (chybí ověřený termín odeslání)', () => {
-  const feed = googleFeed.sestavitFeed(exportZ(r => {
+  const feed = feedZ(exportZ(r => {
     r.produkty.push({ ...r.produkty[0], produkt_id: 1047, velikost: 22, pocet_kusu: 0, dostupnost: 'dodavatel' });
     return r;
   }));
@@ -103,7 +108,7 @@ test('„u dodavatele“ se do feedu nedává (chybí ověřený termín odeslá
   assert.equal(feed.pocty.vynechano_dodavatel, 1);
   assert.equal(feed.pocty.polozky, 4);
   // model jen u dodavatele: žádná položka
-  const jen = googleFeed.sestavitFeed(exportZ(r => { r.produkty.forEach(p => { p.pocet_kusu = 0; p.dostupnost = 'dodavatel'; }); return r; }));
+  const jen = feedZ(exportZ(r => { r.produkty.forEach(p => { p.pocet_kusu = 0; p.dostupnost = 'dodavatel'; }); return r; }));
   assert.match(jen.chyby.join(), /žádnou položku/);
 });
 
@@ -116,7 +121,7 @@ test('EAN: jen platný a přiřazený konkrétní velikosti; feed i strukturovan
     vel(21).ean = ' 4006381333931 ';                    // platný, s mezerami ze skeneru
     return r;
   });
-  const feed = googleFeed.sestavitFeed(d);
+  const feed = feedZ(d);
   assert.deepEqual(feed.polozky.map(p => [p.id, p.gtin]), [['DK-189-18', '8590000000008'], ['DK-189-19', null], ['DK-189-20', null], ['DK-189-21', '4006381333931']]);
   assert.equal(feed.pocty.s_gtin, 2);
   assert.match(feed.xml, /<g:gtin>8590000000008<\/g:gtin>/);
@@ -151,22 +156,22 @@ test('platnyGtin: kontrolní číslice, délky 8/12/13/14, vnitřní a kupónov�
 test('starší export bez model_id: feed se nesestaví (chyba), položky bez fotky se vynechají', () => {
   const bezId = exportZ();
   delete bezId.modely[0].model_id;
-  assert.match(googleFeed.sestavitFeed(bezId).chyby.join(), /1 modelů nemá model_id \(např\. "bobux-rover-artic-navy"\)/);
+  assert.match(feedZ(bezId).chyby.join(), /1 modelů nemá model_id \(např\. "bobux-rover-artic-navy"\)/);
   const bezFotky = exportZ(r => { r.fotky = []; return r; });
-  const feed = googleFeed.sestavitFeed(bezFotky);
+  const feed = feedZ(bezFotky);
   assert.equal(feed.pocty.vynechano_bez_fotky, 4);
   assert.match(feed.chyby.join(), /žádnou položku/);
 });
 
 test('kontrola poklesu feedu proti minulému nasazení', () => {
   const minule = { pocty: { feed_polozky: 10 } };
-  assert.match(googleFeed.sestavitFeed(exportZ(), minule).chyby.join(), /ubylo z 10 na 4/);
-  assert.deepEqual(googleFeed.sestavitFeed(exportZ(), minule, { povolitPokles: true }).chyby, []);
-  assert.deepEqual(googleFeed.sestavitFeed(exportZ(), { pocty: { feed_polozky: 5 } }).chyby, []);
+  assert.match(feedZ(exportZ(), minule).chyby.join(), /ubylo z 10 na 4/);
+  assert.deepEqual(feedZ(exportZ(), minule, { povolitPokles: true }).chyby, []);
+  assert.deepEqual(feedZ(exportZ(), { pocty: { feed_polozky: 5 } }).chyby, []);
 });
 
 test('XML: nebezpečné znaky v datech se escapují, neplatné znaky XML zmizí', () => {
-  const feed = googleFeed.sestavitFeed(exportZ(r => { r.modely[0].nazev = 'Rover <b>"A&B"</b>\u0001'; r.produkty[0].popis = 'Popis ]]> & <script>'; return r; }));
+  const feed = feedZ(exportZ(r => { r.modely[0].nazev = 'Rover <b>"A&B"</b>\u0001'; r.produkty[0].popis = 'Popis ]]> & <script>'; return r; }));
   const xml = polozkyXml(feed.xml);
   assert.equal(xml[0].title, 'Bobux Rover <b>"A&B"</b>, velikost 18');
   assert.equal(xml[0].description, 'Popis ]]> & <script>');
@@ -246,7 +251,9 @@ async function sestavitS(argv, env = {}) {
   fs.writeFileSync(githubOutput, '');
   const chyby = [];
   const logy = [];
-  const kod = await main([vystup, '--min-modelu', '1', ...argv], { log: t => logy.push(t), chyba: t => chyby.push(t), env: { GITHUB_OUTPUT: githubOutput, ...env }, nacitani: { pokusy: 2, prodleva: 10, casovyLimit: 800 } });
+  const skupiny = path.join(obal, 'vekove-skupiny.json');
+  fs.writeFileSync(skupiny, JSON.stringify({ vekoveSkupiny: env.SKUPINY || SKUPINY_TEST }));
+  const kod = await main([vystup, '--min-modelu', '1', ...(argv.includes('--vekove-skupiny') ? [] : ['--vekove-skupiny', skupiny]), ...argv], { log: t => logy.push(t), chyba: t => chyby.push(t), env: { GITHUB_OUTPUT: githubOutput, ...env }, nacitani: { pokusy: 2, prodleva: 10, casovyLimit: 800 } });
   return { kod, vystup, obal, chyby: chyby.join('\n'), log: logy.join('\n'), output: fs.readFileSync(githubOutput, 'utf8') };
 }
 const zapsatExport = (soubor, data) => fs.writeFileSync(soubor, JSON.stringify(data));
@@ -262,7 +269,7 @@ test('sestavení: feed je na webu jako google-merchant.xml, prošel kontrolou od
     assert.equal(xml.length, 4);
     const manifest = JSON.parse(fs.readFileSync(path.join(r.vystup, 'katalog-verze.json'), 'utf8'));
     assert.equal(manifest.pocty.feed_polozky, 4);
-    assert.deepEqual(manifest.feed, { polozky: 4, skladem: 3, vyprodano: 1, s_gtin: 0, vynechano_dodavatel: 0, vynechano_bez_fotky: 0 });
+    assert.deepEqual(manifest.feed, { polozky: 4, skladem: 3, vyprodano: 1, s_gtin: 0, vynechano_dodavatel: 0, vynechano_bez_fotky: 0, vynechano_bez_veku: 0, vynechano_bez_pohlavi: 0 });
     assert.match(r.log, /google-merchant\.xml: 4 velikostí \(3 skladem, 1 vyprodaných, 0 s GTIN\)/);
   } finally { uklid(obal); uklid(r.obal); }
 });
@@ -326,4 +333,92 @@ test('sestavení: výpadek exportu nebo neplatný feed = nic se nenasadí, na we
     assert.match(r.chyby, /Feed Google Merchant Center: .*nemá model_id/);
     assert.ok(!fs.existsSync(path.join(r.vystup, 'google-merchant.xml')));
   } finally { uklid(obal); vysledky.forEach(x => uklid(x.obal)); }
+});
+
+// --- věk a pohlaví jen z doloženého údaje (rozhodnutí 8. 12. 2026) ---------------------------
+test('živé věkové skupiny: Bobux 18–21 je jen v „Prvních krůčcích“ (mohou být i pod 1 rok) - do feedu zatím nejde', () => {
+  const feed = googleFeed.sestavitFeed(exportZ(), null, { vekoveSkupiny: SKUPINY_ZIVE });
+  assert.equal(polozka(feed, 'DK-189-20'), undefined);
+  assert.equal(polozka(feed, 'DK-189-21'), undefined);
+  assert.match(feed.chyby.join(), /žádnou položku/);
+  assert.match(feed.varovani.join(), /4 velikostí bot bez jasného věku/);
+});
+
+test('věk bot: jen Batolata = toddler a Školáci = kids; První krůčky, Předškoláci, překryvy a velikost mimo skupiny = bez věku', () => {
+  const bota = { kategorie: 'zimni-obuv' };
+  const vek = v => googleFeed.vekovaSkupina(bota, v, SKUPINY_ZIVE);
+  assert.deepEqual([17, 21, 22, 23, 24, 25, 26, 31, 32, 33, 42, 16, 43].map(v => [v, vek(v)]), [
+    [17, null], [21, null],          // První krůčky
+    [22, null], [23, null],          // První krůčky + Batolata
+    [24, 'toddler'], [25, 'toddler'],// Batolata
+    [26, null], [31, null],          // Předškoláci
+    [32, null],                      // Předškoláci + Školáci
+    [33, 'kids'], [42, 'kids'],      // Školáci
+    [16, null], [43, null]           // mimo skupiny
+  ]);
+  // přejmenovanou skupinu neznáme = bez věku; diakritika a velikost písmen nevadí
+  assert.equal(googleFeed.vekovaSkupina(bota, 24, [{ nazev: 'Batolátka', od: 22, do: 25 }]), null);
+  assert.equal(googleFeed.vekovaSkupina(bota, 24, [{ nazev: ' BATOLATA ', od: 22, do: 25 }]), 'toddler');
+  assert.equal(googleFeed.vekovaSkupina(bota, 35, [{ nazev: 'skolaci', od: 31, do: 42 }]), 'kids');
+});
+
+test('věk capáčků z měsíců: jen když celý rozsah leží v jedné skupině Googlu', () => {
+  const cap = { kategorie: 'capacky' };
+  const vek = v => googleFeed.vekovaSkupina(cap, v, []);
+  assert.deepEqual([6, 12, 18, 24, 2, 3, 9, 13].map(v => [v, vek(v)]), [
+    [6, null],         // 0–6 měsíců: newborn i infant
+    [12, 'infant'],    // 6–12
+    [18, 'toddler'],   // 12–18
+    [24, 'toddler'],   // 18–24
+    [2, 'newborn'],    // 2 měsíce
+    [3, null],         // přesně na hranici newborn / infant
+    [9, 'infant'],
+    [13, 'toddler']
+  ]);
+});
+
+test('model bez vyplněného pohlaví se do feedu nedá (nic se nedosazuje), vyplněné se převede', () => {
+  let feed = feedZ(exportZ(r => { r.modely[0].pohlavi = null; return r; }));
+  assert.match(feed.varovani.join(), /4 velikostí bot u modelů bez vyplněného pohlaví/);
+  assert.match(feed.chyby.join(), /žádnou položku/);
+  feed = feedZ(exportZ(r => { r.modely[0].pohlavi = 'holcicka'; return r; }));
+  assert.deepEqual([...new Set(feed.polozky.map(p => p.gender))], ['female']);
+});
+
+test('bez věkových skupin feed nevznikne; sestavení bez --vekove-skupiny nebo s nedostupnými skupinami skončí chybou', async () => {
+  assert.match(googleFeed.sestavitFeed(exportZ()).chyby.join(), /Chybí platné věkové skupiny/);
+  assert.match(googleFeed.sestavitFeed(exportZ(), null, { vekoveSkupiny: [{ nazev: 'X', od: 'a', do: 2 }] }).chyby.join(), /Chybí platné věkové skupiny/);
+  const obal = tmp('dk-feed-export-');
+  const soubor = path.join(obal, 'export.json');
+  zapsatExport(soubor, exportZ());
+  const vysledky = [];
+  try {
+    const r = await sestavitS(['--katalog', soubor, '--vekove-skupiny', 'http://127.0.0.1:9/api/modely/nastaveni-katalogu']);
+    vysledky.push(r);
+    assert.equal(r.kod, 1);
+    assert.equal(r.output, '');
+    assert.match(r.chyby, /Věkové skupiny se nepodařilo načíst/);
+    const { main: hlavni } = require('../scripts/web/sestavit-web');
+    const chyby = [];
+    const kod = await hlavni([path.join(obal, '_site'), '--katalog', soubor, '--min-modelu', '1'], { log: () => {}, chyba: t => chyby.push(t), env: {} });
+    assert.equal(kod, 1);
+    assert.match(chyby.join('\n'), /Chybí --vekove-skupiny/);
+  } finally { uklid(obal); vysledky.forEach(x => uklid(x.obal)); }
+});
+
+test('sestavení se živými skupinami: vynechané velikosti jsou v manifestu a logu', async () => {
+  const obal = tmp('dk-feed-export-');
+  const soubor = path.join(obal, 'export.json');
+  // Bobux (bez věku) + stejný model ve velikosti 24 (Batolata), aby feed nebyl prázdný
+  zapsatExport(soubor, exportZ(r => { r.produkty.push({ ...r.produkty[0], produkt_id: 1050, velikost: 24, pocet_kusu: 1 }); return r; }));
+  const r = await sestavitS(['--katalog', soubor], { SKUPINY: SKUPINY_ZIVE });
+  try {
+    assert.equal(r.kod, 0, r.chyby);
+    const manifest = JSON.parse(fs.readFileSync(path.join(r.vystup, 'katalog-verze.json'), 'utf8'));
+    assert.equal(manifest.feed.polozky, 1);
+    assert.equal(manifest.feed.vynechano_bez_veku, 4);
+    assert.match(r.log, /4 bez jasného věku, 0 bez pohlaví/);
+    const xml = polozkyXml(fs.readFileSync(path.join(r.vystup, 'google-merchant.xml'), 'utf8'));
+    assert.deepEqual(xml.map(p => [p.id, p.age_group, p.gender]), [['DK-189-24', 'toddler', 'unisex']]);
+  } finally { uklid(obal); uklid(r.obal); }
 });
