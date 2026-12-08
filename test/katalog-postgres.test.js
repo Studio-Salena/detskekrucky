@@ -46,7 +46,7 @@ test('export: modely na e-shopu, dostupnost a cena, bez skrytých produktů a in
   const { pool, vlozit, uklid } = await pripravit();
   try {
     await vlozit('Froddo', 'Autumn', 'celorocky', 1490, [[24, 2], [25, 0], [26, 0, 'dodavatel']], { ean: '8590000000001' });
-    await vlozit('Beda', 'Zuzi', 'papuce', 690, [[22, 0]]);                         // vyprodaná
+    await vlozit('Beda', 'Zuzi', 'papuce', 690, [[22, 0]], { ean: '8590000000008' }); // vyprodaná, platný EAN
     await vlozit('Jen', 'Prodejna', 'papuce', 300, [[0, 5]], { naEshopu: false });  // skrytá z e-shopu
     await migrovatModely(pool);
     await migrovatModely(pool); // idempotentní (i tabulka modely_presmerovani)
@@ -60,7 +60,12 @@ test('export: modely na e-shopu, dostupnost a cena, bez skrytých produktů a in
     const froddo = d.modely.find(m => m.slug === 'froddo-autumn');
     assert.deepEqual(froddo.velikosti.map(v => [v.velikost, v.stav]), [[24, 'skladem'], [25, 'vyprodano'], [26, 'dodavatel']]);
     const text = JSON.stringify(d);
-    assert.doesNotMatch(text, /8590000000001|tajny\/klic|pocet_kusu|jen-prodejna/);
+    // EAN s chybnou kontrolní číslicí ven nejde; platný jen jako gtin u své velikosti, surový sloupec ean nikdy
+    assert.doesNotMatch(text, /8590000000001|tajny\/klic|pocet_kusu|jen-prodejna|"ean"/);
+    assert.deepEqual(froddo.velikosti.map(v => v.gtin), [null, null, null]);
+    const beda = d.modely.find(m => m.slug === 'beda-zuzi');
+    assert.equal(beda.velikosti[0].gtin, '8590000000008');
+    assert.ok(Number.isInteger(froddo.model_id) && froddo.model_id > 0 && froddo.model_id !== beda.model_id);
 
     const model = await zavolat(najitHandler(router, 'get', '/model/:slug'), { params: { slug: 'froddo-autumn' } });
     assert.equal(model.statusCode, 200);

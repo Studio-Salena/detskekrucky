@@ -22,7 +22,7 @@ async function nacist(db, slug = null) {
     ORDER BY m.slug`, par);
   const produkty = await db.query(`
     SELECT p.id AS produkt_id, p.model_id, p.kategorie, p.cena, p.cena_puvodni, p.popis, p.emoji,
-           s.velikost, s.pocet_kusu, s.dostupnost, s.delka_mm
+           s.velikost, s.pocet_kusu, s.dostupnost, s.delka_mm, s.ean
     FROM produkty p
     JOIN modely m ON m.id = p.model_id
     LEFT JOIN sklad s ON s.produkt_id = p.id
