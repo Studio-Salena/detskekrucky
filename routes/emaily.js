@@ -707,7 +707,7 @@ async function odeslat_platebni_pokyny_poukaz(poukaz) {
         </div>
       </td></tr>
     </table>
-    <p style="margin:16px 0 0 0;font-size:13px;color:${BARVA_TEXT_TLUMENY}">Po přijetí platby vám obratem pošleme kód poukazu (platnost do ${platnost}). <strong>Do zaplacení není poukaz aktivní a nejde uplatnit.</strong></p>
+    <p style="margin:16px 0 0 0;font-size:13px;color:${BARVA_TEXT_TLUMENY}">Po přijetí platby vám e-mailem pošleme dárkový poukaz v PDF k vytištění (platnost do ${platnost}). <strong>Do zaplacení není poukaz aktivní a nejde uplatnit.</strong></p>
     <p style="margin:12px 0 0 0;font-size:13px;color:${BARVA_TEXT_TLUMENY}">${escH(VETA_POUKAZ_HOTOVOST)}</p>`;
   await odeslatEmail({
     to: poukaz.kupujici_email,

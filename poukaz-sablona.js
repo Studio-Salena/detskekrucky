@@ -7,10 +7,10 @@
   // vše v % rozměrů obrázku; y řádků = účaří textu těsně nad vytištěnou linkou
   const POZICE = {
     castka: { stred: 76.3, y: 36.4, sirka: 35, pismo: 3.4 },
-    pro: { x: 58.5, y: 44.0, sirka: 35, pismo: 1.9 },
-    od: { x: 58.5, y: 51.3, sirka: 35, pismo: 1.9 },
-    platnost: { x: 58.5, y: 58.9, sirka: 35, pismo: 1.9 },
-    ean: { stred: 66.2, y: 67.0, sirka: 22, vyska: 11.5, pismo: 1.5 }
+    pro: { x: 58.5, y: 44.0, sirka: 35, pismo: 2.4 },
+    od: { x: 58.5, y: 51.3, sirka: 35, pismo: 2.4 },
+    platnost: { x: 58.5, y: 58.9, sirka: 35, pismo: 2.4 },
+    ean: { stred: 66.3, y: 66.7, sirka: 22, vyska: 11, pismo: 2.0 }
   };
   const mm = (procento, rozmer) => procento / 100 * rozmer;
 
@@ -44,7 +44,7 @@
     const modul = sirka / cary.length;
     // bílé pole s tichou zónou, ať čtečka kód přečte i na barevném podkladu
     doc.setFillColor(255, 255, 255);
-    doc.rect(x - 10 * modul, y - 1, sirka + 20 * modul, vyska + 6, 'F');
+    doc.rect(x - 10 * modul, y - 1, sirka + 20 * modul, vyska + 7, 'F');
     doc.setFillColor(0, 0, 0);
     for (let i = 0; i < cary.length;) {
       if (cary[i] !== '1') { i++; continue; }
@@ -55,35 +55,65 @@
     }
     doc.setTextColor(0, 0, 0);
     doc.setFontSize(pt);
-    doc.text(String(ean), x + sirka / 2, y + vyska + 4, { align: 'center' });
+    doc.text(String(ean), x + sirka / 2, y + vyska + 4.8, { align: 'center' });
   }
 
-  // obrazek: data URL nebo Uint8Array (JPEG/PNG); fonty: base64 DejaVu { normal, bold }
-  function vytvoritPoukazPdf({ jsPDF, JsBarcode, fonty, obrazek, poukaz, kopie = 1, sEanem = true }) {
+  function pripravitDoc(jsPDF, fonty) {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: [STRANKA.sirka, STRANKA.vyska], compress: true });
     doc.addFileToVFS('DejaVuSans-normal.ttf', fonty.normal);
     doc.addFont('DejaVuSans-normal.ttf', 'DejaVuSans', 'normal');
     doc.addFileToVFS('DejaVuSans-Bold.ttf', fonty.bold);
     doc.addFont('DejaVuSans-Bold.ttf', 'DejaVuSans', 'bold');
-    const typ = typeof obrazek === 'string' ? (obrazek.startsWith('data:image/png') ? 'PNG' : 'JPEG') : (obrazek[0] === 0x89 ? 'PNG' : 'JPEG');
+    return doc;
+  }
+
+  // Jedna strana poukazu - kreslí ji PDF i náhled na obrazovce
+  function kreslit(doc, { JsBarcode, obrazek, typ, poukaz, sEanem }) {
     const proKoho = poukaz.poznamka && poukaz.poznamka.startsWith('Pro:') ? poukaz.poznamka.slice(4).trim() : '';
+    doc.addImage(obrazek, typ, 0, 0, STRANKA.sirka, STRANKA.vyska, 'podklad', 'FAST');
+    doc.setFont('DejaVuSans', 'bold');
+    doc.setTextColor(79, 93, 63);
+    radek(doc, poukaz.hodnota ? Number(poukaz.hodnota).toLocaleString('cs-CZ') + ' Kč' : '', POZICE.castka);
+    doc.setTextColor(61, 43, 31);
+    radek(doc, proKoho, POZICE.pro);
+    radek(doc, poukaz.venovano_od, POZICE.od);
+    radek(doc, poukaz.platnost_do ? new Date(poukaz.platnost_do).toLocaleDateString('cs-CZ') : '', POZICE.platnost);
+    doc.setFont('DejaVuSans', 'normal');
+    if (sEanem && poukaz.ean) ean13(doc, JsBarcode, poukaz.ean);
+  }
+
+  // obrazek: data URL nebo Uint8Array (JPEG/PNG); fonty: base64 DejaVu { normal, bold }
+  function vytvoritPoukazPdf({ jsPDF, JsBarcode, fonty, obrazek, poukaz, kopie = 1, sEanem = true }) {
+    const doc = pripravitDoc(jsPDF, fonty);
+    const typ = typeof obrazek === 'string' ? (obrazek.startsWith('data:image/png') ? 'PNG' : 'JPEG') : (obrazek[0] === 0x89 ? 'PNG' : 'JPEG');
     for (let i = 0; i < Math.max(1, kopie); i++) {
       if (i) doc.addPage([STRANKA.sirka, STRANKA.vyska], 'landscape');
-      doc.addImage(obrazek, typ, 0, 0, STRANKA.sirka, STRANKA.vyska, 'podklad', 'FAST');
-      doc.setFont('DejaVuSans', 'bold');
-      doc.setTextColor(79, 93, 63);
-      radek(doc, poukaz.hodnota ? Number(poukaz.hodnota).toLocaleString('cs-CZ') + ' Kč' : '', POZICE.castka);
-      doc.setTextColor(61, 43, 31);
-      radek(doc, proKoho, POZICE.pro);
-      radek(doc, poukaz.venovano_od, POZICE.od);
-      radek(doc, poukaz.platnost_do ? new Date(poukaz.platnost_do).toLocaleDateString('cs-CZ') : '', POZICE.platnost);
-      doc.setFont('DejaVuSans', 'normal');
-      if (sEanem && poukaz.ean) ean13(doc, JsBarcode, poukaz.ean);
+      kreslit(doc, { JsBarcode, obrazek, typ, poukaz, sEanem });
     }
     return doc;
   }
 
-  const api = { STRANKA, POZICE, urlObrazku, vytvoritPoukazPdf };
+  // Náhled jako SVG v milimetrech stránky PDF. Šířky textů měří tentýž jsPDF, takže se
+  // písmo zmenšuje stejně jako v PDF. Písmo 'DejaVuPoukaz' musí stránka nadefinovat.
+  function svgPoukazu({ jsPDF, JsBarcode, fonty, obrazekUrl, poukaz, sEanem = true }) {
+    const mereni = pripravitDoc(jsPDF, fonty);
+    const esc = s => String(s).replace(/[&<>"]/g, z => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[z]);
+    let styl = 'normal', pt = 16, barva = 'rgb(0,0,0)', vypln = barva;
+    const prvky = [];
+    kreslit({
+      addImage: () => prvky.push('<image href="' + esc(obrazekUrl) + '" width="' + STRANKA.sirka + '" height="' + STRANKA.vyska + '" preserveAspectRatio="none"/>'),
+      setFont: (_, s) => { styl = s; mereni.setFont('DejaVuSans', s); },
+      setFontSize: v => { pt = v; mereni.setFontSize(v); },
+      getTextWidth: t => mereni.getTextWidth(t),
+      setTextColor: (r, g, b) => { barva = 'rgb(' + [r, g, b] + ')'; },
+      setFillColor: (r, g, b) => { vypln = 'rgb(' + [r, g, b] + ')'; },
+      rect: (x, y, w, h) => prvky.push('<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="' + vypln + '"/>'),
+      text: (t, x, y, o) => prvky.push('<text x="' + x + '" y="' + y + '" font-family="DejaVuPoukaz" font-weight="' + styl + '" font-size="' + (pt * 25.4 / 72) + '" fill="' + barva + '" text-anchor="' + (o && o.align === 'center' ? 'middle' : 'start') + '">' + esc(t) + '</text>')
+    }, { JsBarcode, obrazek: null, typ: null, poukaz, sEanem });
+    return '<svg viewBox="0 0 ' + STRANKA.sirka + ' ' + STRANKA.vyska + '" style="display:block;width:100%;height:auto" role="img" aria-label="Dárkový poukaz">' + prvky.join('') + '</svg>';
+  }
+
+  const api = { STRANKA, POZICE, urlObrazku, vytvoritPoukazPdf, svgPoukazu };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else koren.PoukazSablona = api;
 })(this);
