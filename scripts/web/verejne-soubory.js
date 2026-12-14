@@ -23,6 +23,7 @@ const SOUBORY = [
 
   // Veřejné skripty a písma (DejaVu načítá admin pro PDF s diakritikou)
   'navstevnost.js',
+  'poukaz-sablona.js',
   'fonts/DejaVuSans-normal.js',
   'fonts/DejaVuSans-bold.js',
 
@@ -32,6 +33,7 @@ const SOUBORY = [
   'srnka.png',
   'karta-jezek.jpg',
   'poukaz-dlazdice.png',
+  'poukaz-univerzalni.jpg',
   'vanocni-poukaz.png',
   'vanocni-poukaz-dlazdice.jpg',
   'prodejna-1.jpg',
@@ -85,6 +87,10 @@ const ZAKAZANY_OBSAH = [
 // Řetězce ve skriptech, které vypadají jako místní soubor, ale soubor nejsou
 // (kontrola odkazů je pak nehlásí jako chybějící). Každá výjimka s důvodem.
 const NE_ODKAZY = {
+  'poukaz-sablona.js': {
+    'DejaVuSans-normal.ttf': 'jméno písma ve virtuálním souborovém systému jsPDF, nic se nenačítá',
+    'DejaVuSans-Bold.ttf': 'jméno písma ve virtuálním souborovém systému jsPDF, nic se nenačítá'
+  },
   'admin.html': {
     'x.png': 'jméno zkušebního souboru pro navigator.canShare, nic se nenačítá',
     'DejaVuSans-normal.ttf': 'jméno písma ve virtuálním souborovém systému jsPDF (data jsou ve fonts/DejaVuSans-normal.js)',

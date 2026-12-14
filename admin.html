@@ -208,8 +208,6 @@ body{background:var(--app-bg)}
 .vzhled-polozka input[type=file]{display:block;max-width:100%;margin-bottom:10px;font-size:0.9rem}
 .vzhled-polozka .btn-vychozi{display:block;width:100%;max-width:320px;text-align:left;padding:8px 12px;border:2px solid #f3ddd2;border-radius:10px;background:#fff;color:var(--text);font-weight:700;font-size:0.82rem;cursor:pointer}
 .vzhled-polozka .vzhled-ok{margin-top:10px;color:var(--brown);font-size:1.05rem}
-.vzhled-pozice{grid-column:1/-1;font-size:0.82rem}
-.vzhled-pozice summary{cursor:pointer;color:var(--text-light)}
 .detail-fotka small{font-size:0.7rem;color:var(--text-light)}
 .detail-fotky img{width:96px;height:96px;object-fit:contain;background:var(--app-bg);border:1px solid var(--app-line);border-radius:10px}
 .detail-fotky img.hlavni{border:2px solid var(--brown)}
@@ -498,6 +496,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <script src="fonts/DejaVuSans-normal.js"></script>
 <script src="fonts/DejaVuSans-bold.js"></script>
+<script src="poukaz-sablona.js"></script>
 </head>
 <body>
 
@@ -1389,7 +1388,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <p style="color:var(--text-light);font-size:0.85rem;margin-bottom:14px">Poslední dlaždice v e-shopu. Bez nahraného obrázku ukazuje náhled vašeho poukazu – nahráním ho můžeš nahradit vlastním obrázkem.</p>
         <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
           <div style="width:160px;height:70px;border:1px dashed var(--tan-light);border-radius:12px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff">
-            <img id="poukazDlazdiceNahled" src="poukaz-dlazdice.png" alt="" style="max-width:100%;max-height:100%;object-fit:contain">
+            <img id="poukazDlazdiceNahled" src="poukaz-univerzalni.jpg" alt="" style="max-width:100%;max-height:100%;object-fit:contain">
           </div>
           <div style="display:flex;flex-direction:column;gap:6px">
             <input type="file" id="poukazDlazdiceSoubor" accept="image/*" style="display:none" onchange="nahratObrazekPoukazDlazdice()">
@@ -2041,13 +2040,6 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <option value="dar">🎁 Dar – zdarma, nepočítá se do tržeb (EAN 22…)</option>
       </select>
       <div id="pkDruhPozn" style="font-size:0.78rem;color:var(--text-light);margin-top:4px"></div>
-    </div>
-    <div class="form-group">
-      <label>Vzhled poukazu</label>
-      <select id="pkVzhled">
-        <option value="klasicky">🎁 Klasický</option>
-        <option value="vanocni">🎄 Vánoční</option>
-      </select>
     </div>
     <div class="form-group">
       <label>Hodnota poukazu *</label>
@@ -7716,17 +7708,18 @@ async function loadPoukazyZadosti() {
     if (!seznam.length) { document.getElementById('poukazyZadostiTable').innerHTML = '<div class="empty">Žádné žádosti</div>'; return; }
     const stavPopisek = {nova:'<span class="badge badge-nova">🆕 Nová</span>', vyrizena:'<span class="badge badge-ok">✅ Vyřízena</span>', zamitnuta:'<span class="badge badge-zruseno">❌ Zamítnuta</span>'};
     document.getElementById('poukazyZadostiTable').innerHTML = `
-      <table><thead><tr><th>Datum</th><th>Hodnota</th><th>Vzhled</th><th>Kupující</th><th>Pro koho</th><th>Vzkaz</th><th>Stav</th><th>Akce</th></tr></thead>
+      <table><thead><tr><th>Datum</th><th>Hodnota</th><th>Kupující</th><th>Pro koho</th><th>Věnováno od</th><th>Vzkaz</th><th>Stav</th><th>Akce</th></tr></thead>
       <tbody>${seznam.map(z=>`<tr>
         <td>${new Date(z.vytvoreno).toLocaleDateString('cs-CZ')}</td>
         <td><strong>${Number(z.hodnota).toLocaleString('cs-CZ')} Kč</strong></td>
-        <td>${z.vzhled === 'vanocni' ? '🎄 Vánoční' : 'Klasický'}</td>
         <td>${escH(z.kupujici_jmeno)}<br><small>${escH(z.kupujici_email)}${z.kupujici_telefon?' | '+escH(z.kupujici_telefon):''}</small></td>
         <td>${escH(z.pro_koho)||'—'}</td>
-        <td style="max-width:180px;font-size:0.85rem">${escH(z.vzkaz)||'—'}</td>
+        <td>${escH(z.venovano_od)||'—'}</td>
+        <td style="max-width:160px;font-size:0.85rem">${escH(z.vzkaz)||'—'}</td>
         <td>${stavPopisek[z.stav]||z.stav}</td>
         <td style="display:flex;gap:4px;flex-wrap:wrap">
-          ${z.stav==='nova' ? `<button class="btn btn-green btn-sm" onclick="vyriditPoukazZadost(${z.id})">💳 Potvrdit platbu a vydat</button>
+          ${z.stav==='nova' ? `<button class="btn btn-green btn-sm" onclick="vyriditPoukazZadost(${z.id})">💳 Potvrdit úhradu</button>
+          ${z.poukaz_id ? `<button class="btn btn-sm" onclick="znovuPoslatPokyny(${z.poukaz_id})">✉️ Znovu poslat pokyny</button>` : ''}
           <button class="btn btn-red btn-sm" onclick="zamitnoutPoukazZadost(${z.id})">❌ Zamítnout</button>` : ''}
         </td>
       </tr>`).join('')}</tbody></table>`;
@@ -7734,15 +7727,33 @@ async function loadPoukazyZadosti() {
 }
 
 async function vyriditPoukazZadost(id) {
-  if (!confirm('Potvrzuješ, že jsi přijala platbu za tento poukaz? Poukaz se rovnou vydá a označí jako vyřízený.')) return;
   try {
     const seznam = await adminFetch(API+'/poukazy/zadosti/vse').then(r=>r.json());
     const zadost = seznam.find(z => z.id === id);
     if (!zadost) return;
 
+    // Nová žádost už má předpřipravený neaktivní poukaz – jen potvrdíme úhradu (reuse
+    // existujícího /platba: aktivuje, zapíše platbu do evidence, pošle kód zákazníkovi).
+    if (zadost.poukaz_id) {
+      if (!confirm('Potvrzuješ přijetí platby převodem za tento poukaz? Poukaz se aktivuje a zákazníkovi se odešle kód.')) return;
+      const { res, data } = await odeslatOperaci('poukaz-zadost-platba-' + id, API+'/poukazy/'+zadost.poukaz_id+'/platba', { zpusob: 'prevod' });
+      if (res.ok) {
+        await adminFetch(API+'/poukazy/zadosti/'+id+'/stav', {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({stav:'vyrizena'})});
+        loadPoukazy();
+        loadPoukazyZadosti();
+        loadProdejna();
+        zobrazitPoukazDetail(zadost.poukaz_id);
+      } else {
+        alert(data.chyba || 'Chyba při potvrzení úhrady');
+      }
+      return;
+    }
+
+    // Starší žádost (před touto verzí) nemá předpřipravený poukaz – vydáme ho jako dřív.
+    if (!confirm('Potvrzuješ, že jsi přijala platbu za tento poukaz? Poukaz se rovnou vydá a označí jako vyřízený.')) return;
     const res = await adminFetch(API+'/poukazy', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ klic: klicOperace('poukaz-zadost-' + id), hodnota: zadost.hodnota, zakoupeno_kde: 'eshop', kupujici_jmeno: zadost.kupujici_jmeno, kupujici_email: zadost.kupujici_email, poznamka: zadost.pro_koho ? `Pro: ${zadost.pro_koho}` : '', platba: 'prevod', vzhled: zadost.vzhled === 'vanocni' || zadost.vzhled === 'klasicky' ? zadost.vzhled : vychoziVzhledPoukazu() })
+      body: JSON.stringify({ admin_verze: 2, zadost_id: id, klic: klicOperace('poukaz-zadost-' + id), hodnota: zadost.hodnota, zakoupeno_kde: 'eshop', kupujici_jmeno: zadost.kupujici_jmeno, kupujici_email: zadost.kupujici_email, poznamka: zadost.pro_koho ? `Pro: ${zadost.pro_koho}` : '', platba: 'prevod', vzhled: 'klasicky' })
     });
     hotovaOperace('poukaz-zadost-' + id);
     if (res.ok) {
@@ -7752,9 +7763,20 @@ async function vyriditPoukazZadost(id) {
       loadProdejna();
       zobrazitPoukazDetail(poukaz.id);
     } else {
-      alert('Chyba při vydávání poukazu');
+      alert((await res.json().catch(() => ({}))).chyba || 'Chyba při vydávání poukazu');
+      loadPoukazyZadosti();
     }
   } catch(e) { alert('Chyba při zpracování žádosti'); }
+}
+
+// Znovu poslat platební pokyny (QR, VS) zákazníkovi – nevytvoří další poukaz.
+async function znovuPoslatPokyny(poukazId) {
+  if (!confirm('Poslat zákazníkovi znovu platební údaje a QR kód?')) return;
+  try {
+    const res = await adminFetch(API+'/poukazy/'+poukazId+'/platebni-pokyny', { method:'POST' });
+    const data = await res.json().catch(()=>({}));
+    alert(res.ok ? '✅ Platební pokyny odeslány.' : (data.chyba || 'Nepodařilo se odeslat.'));
+  } catch(e) { alert('Chyba při odesílání.'); }
 }
 
 async function zamitnoutPoukazZadost(id) {
@@ -7772,7 +7794,6 @@ function otevritVydatPoukaz() {
   document.getElementById('poukazMsg').innerHTML = '';
   document.getElementById('pkKde').value = 'prodejna';
   document.getElementById('pkPlatba').value = 'hotovost';
-  document.getElementById('pkVzhled').value = vychoziVzhledPoukazu();
   document.getElementById('pkDruh').value = 'prodej';
   prepnoutDruhPoukazu();
   upravitNovyPoukaz();
@@ -7809,7 +7830,7 @@ async function ulozitPoukaz() {
   try {
     const res = await adminFetch(API+'/poukazy', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ ...dataNovehoPoukazu(), klic: klicOperace('vydat-poukaz') })
+      body: JSON.stringify({ ...dataNovehoPoukazu(), admin_verze: 2, klic: klicOperace('vydat-poukaz') })
     });
     hotovaOperace('vydat-poukaz');
     if (res.ok) {
@@ -7850,6 +7871,9 @@ async function zobrazitPoukazDetail(id, poukazData=null) {
       ? `<div style="margin-top:8px"><button class="btn btn-outline btn-sm" onclick="vratitPenizePoukazu(${poukaz.id})">↩️ Odstoupení od nákupu (e-shop, 14 dnů)</button><div style="font-size:0.8rem;margin-top:4px">Poukaz nelze směnit za hotovost. Automaticky se peníze vracejí jen při odstoupení od nákupu poukazu přes e-shop.</div><div id="ppMsg"></div></div>`
     : (poukaz.platba_stav === 'zaplaceno' && ['aktivni', 'pouzity'].includes(poukaz.stav))
       ? `<div style="font-size:0.8rem;margin-top:8px">Vrácení peněz za tento poukaz systém automaticky nezpracuje (poukaz je zapsaný jako koupený na prodejně, nebo nejde o odstoupení z e-shopu). Pokud zákazník uplatňuje zákonné právo – například poukaz byl ve skutečnosti sjednaný na dálku – posuďte případ individuálně.</div>` : '';
+  if (poukaz.stav === 'aktivni' && poukaz.kupujici_email) {
+    document.getElementById('poukazPlatbaBox').insertAdjacentHTML('beforeend', `<div style="margin-top:8px">${poukaz.odeslani_chyba ? `<div class="error-msg">⚠️ ${escH(poukaz.odeslani_chyba)}</div>` : ''}<button class="btn btn-outline btn-sm" onclick="poslatPoukazZnovu(${poukaz.id})">✉️ Poslat poukaz znovu</button></div>`);
+  }
   setTimeout(() => {
     try {
       JsBarcode('#poukazBarcode', poukaz.ean, {format:'EAN13', width:1.6, height:42, fontSize:12, margin:0, background:'transparent'});
@@ -7891,7 +7915,7 @@ function dataNovehoPoukazu() {
     kupujici_email: document.getElementById('pkEmail').value.trim(),
     poznamka: document.getElementById('pkPoznamka').value.trim(),
     platba: document.getElementById('pkDruh').value === 'dar' ? null : (document.getElementById('pkPlatba').value || null),
-    vzhled: document.getElementById('pkVzhled').value,
+    vzhled: 'klasicky',
     druh: document.getElementById('pkDruh').value
   };
 }
@@ -8052,7 +8076,6 @@ const VANOCNI_POUKAZ_CSS = `
   .vp-castka { position:absolute; left:35.5%; width:27.5%; top:52.4%; text-align:center;
     font-weight:900; font-size:3.4cqw; color:#4f5d3f; line-height:1; }
   .vp-radek { position:absolute; left:33.2%; width:38%; font-size:1.45cqw; color:#4a3a2c; line-height:1; transform:translateY(-100%); white-space:nowrap; overflow:hidden; }
-  .vp-radek .vp-popisek { font-weight:600; color:#7a6a58; }
   .vp-radek .vp-hodnota { font-weight:800; color:#3d2b1f; }
   .vp-ean { position:absolute; left:12.5%; top:77%; width:16%; background:rgba(255,255,255,0.75); padding:0.4cqw; border-radius:0.4cqw; }
   .vp-ean svg { display:block; width:100%; height:auto; }
@@ -8065,8 +8088,12 @@ document.head.insertAdjacentHTML('beforeend', '<style>' + VANOCNI_POUKAZ_CSS + '
 // barcodeId: kam se vykreslí EAN; null bez kódu poukazu = náhled před vydáním
 // p.prazdny = prázdný poukaz na akci (bez platnosti, čísla a EAN, k dopsání rukou)
 // Vzhled tištěného poukazu z Web → Dárkové poukazy: vlastní obrázek a pozice údajů.
-// Bez obrázku: vánoční = vanocni-poukaz.png, klasický = karta s logem (htmlKartyPoukazu).
+// Bez nahraného obrázku: vánoční = vanocni-poukaz.png, univerzální = poukaz-univerzalni.jpg.
 const VYCHOZI_POZICE_POUKAZU = { castkaTop: 52.4, castkaLeft: 35.5, castkaSirka: 27.5, radkyLeft: 33.2, proTop: 66.4, odTop: 72.5, platnostTop: 78.4, eanTop: 79.9, eanLeft: 34.2, eanSirka: 12.5, pismo: 100 };
+// Pozice univerzálního poukazu jsou jen v poukaz-sablona.js; náhled na obrazovce je z nich odvozený.
+const POZICE_UNIVERZALNI = (s => ({ castkaTop: s.castka.y - 3.6, castkaLeft: s.castka.stred - s.castka.sirka / 2, castkaSirka: s.castka.sirka,
+  radkyLeft: s.pro.x, proTop: s.pro.y, odTop: s.od.y, platnostTop: s.platnost.y,
+  eanTop: s.ean.y, eanLeft: s.ean.stred - s.ean.sirka / 2, eanSirka: s.ean.sirka, pismo: 100 }))(window.PoukazSablona.POZICE);
 let vzhledPoukazu = { klasicky: {}, vanocni: {} };
 async function nacistVzhledPoukazu() {
   try {
@@ -8076,9 +8103,11 @@ async function nacistVzhledPoukazu() {
 }
 const typVzhledu = p => p.vzhled === 'vanocni' ? 'vanocni' : 'klasicky';
 function obrazekPoukazu(typ) {
-  return (vzhledPoukazu[typ] || {}).obrazek_url || (typ === 'vanocni' ? 'vanocni-poukaz.png' : null);
+  return (vzhledPoukazu[typ] || {}).obrazek_url || (typ === 'vanocni' ? 'vanocni-poukaz.png' : 'poukaz-univerzalni.jpg');
 }
 function poziceVzhledu(typ) {
+  // Klasický = univerzální obrázek s pevnými pozicemi; vánoční (historický) beze změny.
+  if (typ === 'klasicky') return { ...POZICE_UNIVERZALNI };
   return { ...VYCHOZI_POZICE_POUKAZU, ...((vzhledPoukazu[typ] || {}).pozice || {}) };
 }
 function jeObrazkovyPoukaz(p) { return !!obrazekPoukazu(typVzhledu(p)); }
@@ -8088,8 +8117,10 @@ function htmlVanocnihoPoukazu(p, barcodeId) {
   const z = poziceVzhledu(typ);
   const vlastniEan = 'eanTop' in ((vzhledPoukazu[typ] || {}).pozice || {});
   const proKoho = (p.poznamka && p.poznamka.startsWith('Pro:')) ? p.poznamka.replace('Pro:','').trim() : '';
+  // Popisky (Pro:, Věnováno od:, Platnost do:) jsou součástí obrázku poukazu –
+  // do připravených míst se doplňují jen hodnoty, aby se text nezdvojoval.
   const radek = (top, popisek, hodnota) =>
-    `<div class="vp-radek" style="top:${top}%;left:${z.radkyLeft}%;font-size:${1.45 * z.pismo / 100}cqw"><span class="vp-popisek">${popisek}</span> <span class="vp-hodnota">${escH(hodnota)}</span></div>`;
+    hodnota ? `<div class="vp-radek" style="top:${top}%;left:${z.radkyLeft}%;font-size:${1.45 * z.pismo / 100}cqw"><span class="vp-hodnota">${escH(hodnota)}</span></div>` : '';
   const naRadku = `style="top:${z.eanTop}%;left:${z.eanLeft}%;width:${z.eanSirka}%"`;
   // Číslo poukazu se netiskne - stačí EAN (pokladna i e-shop přijmou obojí).
   // Vydaný poukaz má EAN na 4. řádku; prázdný nechává místo na štítek 30 × 15 mm
@@ -8100,9 +8131,9 @@ function htmlVanocnihoPoukazu(p, barcodeId) {
     : (p.kod ? '' : `<div class="vp-ean na-radku" ${naRadku}><div class="vp-ean-popisek">EAN se přidělí po vydání</div></div>`);
   return `<div class="vp">
     <img class="vp-podklad" src="${escAttr(obrazekPoukazu(typ))}" alt="Dárkový poukaz">
-    <div class="vp-castka" style="top:${z.castkaTop}%;left:${z.castkaLeft}%;width:${z.castkaSirka}%;font-size:${3.4 * z.pismo / 100}cqw">${p.hodnota ? Number(p.hodnota).toLocaleString('cs-CZ') : ''}</div>
+    <div class="vp-castka" style="top:${z.castkaTop}%;left:${z.castkaLeft}%;width:${z.castkaSirka}%;font-size:${3.4 * z.pismo / 100}cqw">${p.hodnota ? Number(p.hodnota).toLocaleString('cs-CZ') + (typ === 'klasicky' ? ' Kč' : '') : ''}</div>
     ${radek(z.proTop, 'Pro:', proKoho)}
-    ${radek(z.odTop, 'Věnováno od:', '')}
+    ${radek(z.odTop, 'Věnováno od:', p.venovano_od || '')}
     ${radek(z.platnostTop, 'Platnost do:', p.prazdny ? '' : new Date(p.platnost_do).toLocaleDateString('cs-CZ'))}
     ${ean}
   </div>`;
@@ -8114,9 +8145,37 @@ function prizpusobitEanSirce(svg) {
   svg.removeAttribute('width'); svg.removeAttribute('height');
 }
 
+// Univerzální poukaz: stejné PDF jako příloha e-mailu (sdílená šablona)
+async function tisknoutUniverzalniPoukaz(p, sEanem, kopie) {
+  const pw = window.open('', '_blank'); // hned po kliknutí, jinak ho prohlížeč zablokuje
+  try {
+    const res = await fetch(PoukazSablona.urlObrazku(obrazekPoukazu('klasicky')), { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) throw new Error('Obrázek poukazu nejde stáhnout.');
+    const blob = await res.blob();
+    const obrazek = await new Promise((ok, chyba) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = chyba; r.readAsDataURL(blob); });
+    const doc = PoukazSablona.vytvoritPoukazPdf({ jsPDF: window.jspdf.jsPDF, JsBarcode, obrazek, poukaz: p, kopie, sEanem,
+      fonty: { normal: window.DEJAVU_SANS_NORMAL_B64, bold: window.DEJAVU_SANS_BOLD_B64 } });
+    doc.autoPrint();
+    pw.location.href = URL.createObjectURL(doc.output('blob'));
+  } catch (e) {
+    if (pw) pw.close();
+    alert('PDF poukazu se nepodařilo vytvořit: ' + e.message);
+  }
+}
+async function poslatPoukazZnovu(id) {
+  if (!confirm('Poslat zákazníkovi poukaz (kód a PDF) znovu? Nic se neplatí ani neaktivuje.')) return;
+  try {
+    const res = await adminFetch(API + '/poukazy/' + id + '/poslat', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    alert(res.ok ? '✅ Poukaz odeslán.' : (data.chyba || 'Odeslání se nepodařilo.'));
+    if (res.ok) zobrazitPoukazDetail(id);
+  } catch (e) { alert('Chyba spojení.'); }
+}
+
 function tisknoutVanocniPoukaz(sEanem = true, data = null, kopie = 1) {
   const p = data || poslednePoukazData;
   if (!p) return;
+  if (typVzhledu(p) === 'klasicky' && !p.prazdny) return tisknoutUniverzalniPoukaz(p, sEanem, kopie);
   const sKodem = sEanem && !!p.ean;
   const zakladUrl = window.location.origin + window.location.pathname.replace('admin.html','');
   const pw = window.open('','_blank','width=1000,height=720');
@@ -8603,7 +8662,7 @@ async function odebratObrazekKategorie() {
 }
 
 function zobrazitPoukazDlazdici(url) {
-  document.getElementById('poukazDlazdiceNahled').src = url || 'poukaz-dlazdice.png';
+  document.getElementById('poukazDlazdiceNahled').src = url || 'poukaz-univerzalni.jpg';
   document.getElementById('poukazDlazdiceOdebrat').style.display = url ? 'inline-flex' : 'none';
 }
 function zobrazitVanocniPoukaz(v) {
@@ -8613,78 +8672,24 @@ function zobrazitVanocniPoukaz(v) {
 }
 
 // Editor vzhledu tištěného poukazu (Web → Dárkové poukazy)
-const POPISKY_POZIC = {
-  castkaTop: 'Částka – shora', castkaLeft: 'Částka – zleva', castkaSirka: 'Částka – šířka',
-  radkyLeft: 'Řádky – zleva', proTop: 'Pro – shora', odTop: 'Věnováno od – shora', platnostTop: 'Platnost do – shora',
-  eanTop: 'EAN – shora', eanLeft: 'EAN – zleva', eanSirka: 'EAN – šířka', pismo: 'Písmo (%)'
-};
-const NAZVY_VZHLEDU = { klasicky: '🌸 Klasický', vanocni: '🎄 Vánoční' };
+const NAZVY_VZHLEDU = { klasicky: '🎁 Univerzální poukaz', vanocni: '🎄 Vánoční' };
 // Náhled bez nahraného obrázku: vánoční výchozí obrázek, klasický náhled poukazu z dlaždice
-const VYCHOZI_NAHLED_VZHLEDU = { klasicky: 'poukaz-dlazdice.png', vanocni: 'vanocni-poukaz.png' };
+const VYCHOZI_NAHLED_VZHLEDU = { klasicky: 'poukaz-univerzalni.jpg', vanocni: 'vanocni-poukaz.png' };
 function vykreslitEditoryVzhledu(zprava = {}) {
   const el = document.getElementById('poukazVzhledEditory');
   if (!el) return;
   el.innerHTML = ['klasicky', 'vanocni'].map(typ => {
     const vlastni = !!(vzhledPoukazu[typ] || {}).obrazek_url;
-    const z = poziceVzhledu(typ);
     return `<div class="vzhled-polozka vzhled-editor" data-typ="${typ}">
       <img class="vzhled-nahledek" src="${escAttr(vlastni ? vzhledPoukazu[typ].obrazek_url : VYCHOZI_NAHLED_VZHLEDU[typ])}" alt="${escAttr(NAZVY_VZHLEDU[typ])} poukaz">
       <div>
         <h4>${NAZVY_VZHLEDU[typ]}</h4>
         <input type="file" id="vzSoubor-${typ}" accept="image/*" aria-label="Obrázek poukazu – ${escAttr(NAZVY_VZHLEDU[typ])}" onchange="nahratObrazekVzhledu('${typ}')">
-        ${vlastni ? `<button type="button" class="btn-vychozi" onclick="vratitVychoziVzhled('${typ}')">Vrátit výchozí obrázek</button>` : ''}
+        ${vlastni && typ !== 'klasicky' ? `<button type="button" class="btn-vychozi" onclick="vratitVychoziVzhled('${typ}')">Vrátit výchozí obrázek</button>` : ''}
         <div id="vzMsg-${typ}">${zprava[typ] || ''}</div>
       </div>
-      ${obrazekPoukazu(typ) ? `<details class="vzhled-pozice">
-        <summary>⚙️ Umístění textů na poukazu</summary>
-        <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start;margin-top:10px">
-          <div id="vzNahled-${typ}" style="flex:1 1 300px;max-width:520px"></div>
-          <div style="flex:1 1 220px">
-            <div style="display:grid;grid-template-columns:1fr 80px;gap:4px 8px;align-items:center">
-              ${Object.keys(POPISKY_POZIC).map(k => `<label for="vz-${typ}-${k}">${POPISKY_POZIC[k]}</label>
-                <input id="vz-${typ}-${k}" class="form-input" type="number" step="0.5" data-pozice="${k}" value="${z[k]}" oninput="nahledVzhledu('${typ}')" style="padding:4px 6px">`).join('')}
-            </div>
-            <button type="button" class="btn btn-primary btn-sm" style="margin-top:10px" onclick="ulozitPoziceVzhledu('${typ}')">💾 Uložit umístění</button>
-            <div id="vzPoziceMsg-${typ}" style="margin-top:8px"></div>
-          </div>
-        </div>
-      </details>` : ''}
     </div>`;
   }).join('');
-  ['klasicky', 'vanocni'].forEach(nahledVzhledu);
-}
-// Pozice z polí editoru (bez uložení) - pro náhled i uložení
-function poziceZEditoru(typ) {
-  const pozice = {};
-  document.querySelectorAll(`.vzhled-editor[data-typ="${typ}"] [data-pozice]`).forEach(i => {
-    const n = Number(i.value);
-    if (i.value !== '' && Number.isFinite(n)) pozice[i.dataset.pozice] = n;
-  });
-  return pozice;
-}
-function nahledVzhledu(typ) {
-  const el = document.getElementById('vzNahled-' + typ);
-  if (!el) return;
-  const ulozene = vzhledPoukazu[typ] || {};
-  vzhledPoukazu[typ] = { ...ulozene, pozice: { ...(ulozene.pozice || {}), ...poziceZEditoru(typ) } };
-  const platnost = new Date(); platnost.setFullYear(platnost.getFullYear() + 1);
-  const vzor = { vzhled: typ, hodnota: 1000, poznamka: 'Pro: Eliška', platnost_do: platnost, kod: 'DK-VZOR', ean: '2100000000005' };
-  el.innerHTML = htmlKartyPoukazu(vzor, 'vzEan-' + typ);
-  vzhledPoukazu[typ] = ulozene;
-  try {
-    JsBarcode('#vzEan-' + typ, vzor.ean, { format: 'EAN13', width: 1.6, height: 42, fontSize: 12, margin: 0, background: 'transparent' });
-    if (obrazekPoukazu(typ)) prizpusobitEanSirce(document.getElementById('vzEan-' + typ));
-  } catch (e) {}
-}
-async function ulozitPoziceVzhledu(typ) {
-  const msg = document.getElementById('vzPoziceMsg-' + typ);
-  try {
-    const res = await adminFetch(API + '/poukaz-vzhled/' + typ + '/pozice', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pozice: poziceZEditoru(typ) }) });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.chyba || 'Uložení se nepodařilo.');
-    vzhledPoukazu[typ] = { ...(vzhledPoukazu[typ] || {}), pozice: data.pozice };
-    msg.innerHTML = '<div class="vzhled-ok">✅ Umístění uloženo.</div>';
-  } catch (e) { msg.innerHTML = `<div class="error-msg">${escH(e.message)}</div>`; }
 }
 async function nahratObrazekVzhledu(typ) {
   const input = document.getElementById('vzSoubor-' + typ);
