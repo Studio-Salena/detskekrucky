@@ -4,9 +4,10 @@ const pool = require('../db/pool');
 const { pripravit } = require('../lib/startServeru');
 const vyzadovatAdmina = require('../middleware/adminAuth');
 const { jeZablokovana: jeZadostZablokovana, zaznamenatZadost } = require('../middleware/poukazyZadostLimiter');
-const { odeslat_upozorneni_zadost_poukaz, odeslat_poukaz_zakaznikovi } = require('./emaily');
+const { odeslat_upozorneni_zadost_poukaz, odeslat_poukaz_zakaznikovi, odeslat_platebni_pokyny_poukaz } = require('./emaily');
 const { poukazPoPlatnosti, datumPlatnosti, chybaProdlouzeni, platnostNovehoPoukazu, dnesVPraze } = require('../lib/poukazPlatnost');
 const { souladPoukazu } = require('../lib/souladPoukazu');
+const { potrebujePdf, vytvoritPdfPoukazu } = require('../lib/poukazPdf');
 const { najitPoukaz, normalizovatCisloKarty } = require('../lib/poukazKarty');
 const evidence = require('../lib/evidencePlateb');
 const eetUdalosti = require('../lib/eetUdalosti');
@@ -70,8 +71,16 @@ async function initTabulky() {
         stav TEXT NOT NULL DEFAULT 'nova',
         vytvoreno TIMESTAMPTZ DEFAULT NOW()
       );
-      -- vzhled, který si zákazník vybral v e-shopu (2026-10-09)
+      -- vzhled, který si zákazník vybral v e-shopu (2026-10-09); nové žádosti vždy 'klasicky'
       ALTER TABLE poukazy_zadosti ADD COLUMN IF NOT EXISTS vzhled TEXT NOT NULL DEFAULT 'klasicky';
+      -- Věnováno od (od koho je dar) – zvlášť od vzkazu; na žádosti, poukazu i do tisku
+      ALTER TABLE poukazy_zadosti ADD COLUMN IF NOT EXISTS venovano_od TEXT;
+      ALTER TABLE darkove_poukazy ADD COLUMN IF NOT EXISTS venovano_od TEXT;
+      -- poslední chyba při vytvoření PDF / odeslání poukazu e-mailem (NULL = v pořádku)
+      ALTER TABLE darkove_poukazy ADD COLUMN IF NOT EXISTS odeslani_chyba TEXT;
+      -- Trvalá a unikátní vazba žádost → poukaz (jedna žádost = nejvýš jeden poukaz).
+      -- Poukaz vzniká neaktivní (ceka_na_platbu) hned při odeslání žádosti z e-shopu.
+      ALTER TABLE poukazy_zadosti ADD COLUMN IF NOT EXISTS poukaz_id INTEGER UNIQUE REFERENCES darkove_poukazy(id) ON DELETE SET NULL;
       -- Plastové dárkové karty (2026-11-11): znovupoužitelný nosič poukazu, viz lib/poukazKarty.js
       CREATE TABLE IF NOT EXISTS poukazove_karty (
         id SERIAL PRIMARY KEY,
@@ -154,15 +163,21 @@ router.get('/overit/:kod', async (req, res) => {
 
 // POST /api/poukazy/zadost – zákazník na e-shopu žádá o koupi poukazu (veřejné)
 router.post('/zadost', async (req, res) => {
+  // Dočasná blokace nových žádostí při nasazení (env POUKAZY_ZADOSTI_VYPNUTE=true na Renderu).
+  // Starý i nový e-shop hlášku zobrazí zákazníkovi.
+  if (process.env.POUKAZY_ZADOSTI_VYPNUTE === 'true') {
+    return res.status(503).json({ chyba: 'Objednávky poukazů jsou na chvíli pozastavené kvůli aktualizaci webu. Zkuste to prosím později.' });
+  }
+  // Stránka e-shopu z doby před touto verzí (i ta uložená v prohlížeči) žádost neodešle. Při
+  // nasazení to žádosti pozastaví, dokud není nový web venku; hlášku starý e-shop zobrazí.
+  if (!req.body || req.body.eshop_verze !== 2) {
+    return res.status(409).json({ chyba: 'Objednávku poukazů právě aktualizujeme. Obnovte prosím za několik minut stránku (F5) a odešlete ji znovu.' });
+  }
   const zbyvaSekund = jeZadostZablokovana(req.ip);
   if (zbyvaSekund > 0) {
     return res.status(429).json({ chyba: `Příliš mnoho žádostí z tohoto místa. Zkuste to znovu za ${Math.ceil(zbyvaSekund / 60)} min.` });
   }
-  const { hodnota, kupujici_jmeno, kupujici_email, kupujici_telefon, pro_koho, vzkaz } = req.body;
-  const vzhled = req.body.vzhled === undefined ? 'klasicky' : req.body.vzhled;
-  if (!POVOLENE_VZHLEDY.includes(vzhled)) {
-    return res.status(400).json({ chyba: 'Vyberte prosím vzhled poukazu.' });
-  }
+  const { hodnota, kupujici_jmeno, kupujici_email, kupujici_telefon, pro_koho, venovano_od, vzkaz } = req.body;
   const hodnotaCislo = Number(hodnota);
   if (!POVOLENE_HODNOTY.includes(hodnotaCislo)) {
     return res.status(400).json({ chyba: `Hodnota poukazu musí být jedna z: ${POVOLENE_HODNOTY.join(', ')} Kč.` });
@@ -171,24 +186,68 @@ router.post('/zadost', async (req, res) => {
     return res.status(400).json({ chyba: 'Vyplňte prosím jméno a e-mail.' });
   }
   zaznamenatZadost(req.ip);
+  const client = await pool.connect();
   try {
-    const result = await pool.query(
-      'INSERT INTO poukazy_zadosti (hodnota, kupujici_jmeno, kupujici_email, kupujici_telefon, pro_koho, vzkaz, vzhled) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-      [hodnotaCislo, kupujici_jmeno, kupujici_email, kupujici_telefon || null, pro_koho || null, vzkaz || null, vzhled]
-    );
-    res.json(result.rows[0]);
+    await client.query('BEGIN');
+    // V jedné transakci: neaktivní poukaz (čeká na platbu, nejde použít) + žádost s trvalou
+    // vazbou poukaz_id. Idempotence přes klíč pokusu (dvojklik / opakování vrátí tentýž poukaz).
+    // Vzhled je u e-shopových poukazů vždy 'klasicky' (jediný univerzální).
+    const { vysledek, opakovane } = await evidence.jednou(client, 'poukaz-zadost', req.body.klic,
+      { hodnota: hodnotaCislo, email: kupujici_email, pro_koho: pro_koho || null, venovano_od: venovano_od || null }, async () => {
+      let kod, ean, pokus = 0;
+      while (true) {
+        kod = vygenerovatKod(); ean = vygenerovatEan('prodej');
+        const ex = await client.query('SELECT id FROM darkove_poukazy WHERE kod = $1 OR ean = $2', [kod, ean]);
+        if (ex.rows.length === 0) break;
+        if (++pokus > 10) throw new evidence.ChybaEvidence(500, 'Nepodařilo se vygenerovat unikátní kód, zkuste to znovu.');
+      }
+      const poukaz = (await client.query(
+        `INSERT INTO darkove_poukazy (kod, ean, hodnota, zustatek, platnost_do, stav, zakoupeno_kde, kupujici_jmeno, kupujici_email, poznamka, venovano_od, vzhled, druh, platba_stav)
+         VALUES ($1,$2,$3,$3,$4,'ceka_na_platbu','eshop',$5,$6,$7,$8,'klasicky','prodej','ceka') RETURNING *`,
+        [kod, ean, hodnotaCislo, platnostNovehoPoukazu(), kupujici_jmeno, kupujici_email,
+         pro_koho ? `Pro: ${pro_koho}` : null, venovano_od || null])).rows[0];
+      const zadost = (await client.query(
+        `INSERT INTO poukazy_zadosti (hodnota, kupujici_jmeno, kupujici_email, kupujici_telefon, pro_koho, venovano_od, vzkaz, vzhled, poukaz_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'klasicky',$8) RETURNING *`,
+        [hodnotaCislo, kupujici_jmeno, kupujici_email, kupujici_telefon || null, pro_koho || null, venovano_od || null, vzkaz || null, poukaz.id])).rows[0];
+      return { zadost, poukaz };
+    });
+    await client.query('COMMIT');
+    res.json(vysledek.zadost);
 
-    // Až po odpovědi, ať prodleva/chyba s odesláním e-mailu žádost neblokuje
-    // (stejný vzor jako u objednávek/rezervací).
-    odeslat_upozorneni_zadost_poukaz(result.rows[0]).catch(e => console.error('Upozorneni majitelce o zadosti o poukaz se nepodarilo odeslat:', e.message));
+    // Až po odpovědi (prodleva/chyba e-mailu žádost neblokuje): zákazníkovi platební údaje
+    // s QR a unikátním VS, majitelce upozornění. Při opakování stejného klíče nic neposíláme.
+    if (!opakovane) {
+      odeslat_platebni_pokyny_poukaz(vysledek.poukaz).catch(e => console.error('Platebni pokyny k poukazu se nepodarilo odeslat:', e.message));
+      odeslat_upozorneni_zadost_poukaz(vysledek.zadost).catch(e => console.error('Upozorneni majitelce o zadosti o poukaz se nepodarilo odeslat:', e.message));
+    }
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (err instanceof evidence.ChybaEvidence) return res.status(err.status).json({ chyba: err.chyba });
     res.status(500).json({ chyba: err.message });
+  } finally {
+    client.release();
   }
 });
 
 // ═══════════════════════════════
 // ADMIN – vydávání a správa poukazů
 // ═══════════════════════════════
+
+// POST /api/poukazy/:id/platebni-pokyny – znovu poslat platební údaje (QR, VS) zákazníkovi,
+// BEZ vytvoření dalšího poukazu. Jen pro poukaz, který čeká na platbu.
+router.post('/:id/platebni-pokyny', vyzadovatAdmina, async (req, res) => {
+  try {
+    const poukaz = (await pool.query('SELECT * FROM darkove_poukazy WHERE id = $1', [req.params.id])).rows[0];
+    if (!poukaz) return res.status(404).json({ chyba: 'Poukaz nenalezen.' });
+    if (poukaz.stav !== 'ceka_na_platbu') return res.status(409).json({ chyba: 'Poukaz na platbu nečeká – platební pokyny se posílají jen u nezaplaceného poukazu.' });
+    if (!poukaz.kupujici_email) return res.status(400).json({ chyba: 'Poukaz nemá e-mail kupujícího.' });
+    await odeslat_platebni_pokyny_poukaz(poukaz);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ chyba: err.message });
+  }
+});
 
 // POST /api/poukazy – vydat nový poukaz (přímý prodej na prodejně, nebo po potvrzení žádosti z e-shopu)
 // Volitelné pole `platba` (hotovost/karta/qr/prevod) říká, že za poukaz teď skutečně přišly peníze –
@@ -223,6 +282,16 @@ router.post('/', vyzadovatAdmina, async (req, res) => {
   if (kartaEan && druh !== 'dar' && !platba) {
     return res.status(400).json({ chyba: 'Kartu nabijte až s platbou (bez platby by kredit nebyl doložený).' });
   }
+  // E-shopové vydání jen z aktuální administrace: okno z doby před vazbou žádost–poukaz by
+  // k žádosti vydalo druhý poukaz a číslo žádosti neposílá. Plastové karty se netýká.
+  if (zakoupeno_kde === 'eshop' && !kartaEan && req.body.admin_verze !== 2) {
+    return res.status(409).json({ chyba: 'Administrace je zastaralá. Obnovte stránku (Ctrl+F5) a poukaz vydejte znovu.' });
+  }
+  // Vydání k žádosti z e-shopu: jedna žádost = nejvýš jeden poukaz
+  const zadostId = req.body.zadost_id === undefined ? null : Number(req.body.zadost_id);
+  if (zadostId !== null && (!Number.isInteger(zadostId) || zadostId <= 0 || kartaEan || zakoupeno_kde !== 'eshop' || druh !== 'prodej')) {
+    return res.status(400).json({ chyba: 'Neplatná vazba na žádost o poukaz.' });
+  }
   // Prodaný poukaz bez platby (typicky žádost z e-shopu) čeká na platbu a nejde použít
   const cekaNaPlatbu = druh !== 'dar' && !platba;
 
@@ -241,7 +310,15 @@ router.post('/', vyzadovatAdmina, async (req, res) => {
     await client.query('BEGIN');
     // Stejný klíč (dvojklik, opakování po výpadku) = jeden poukaz
     const { vysledek, opakovane } = await evidence.jednou(client, 'poukaz-vydani', req.body.klic,
-      { hodnota: hodnotaCislo, druh, platba: platba || null, karta: kartaEan, zakoupeno_kde: zakoupeno_kde || null, kupujici_email: kupujici_email || null }, async () => {
+      { hodnota: hodnotaCislo, druh, platba: platba || null, karta: kartaEan, zakoupeno_kde: zakoupeno_kde || null, kupujici_email: kupujici_email || null, ...(zadostId ? { zadost_id: zadostId } : {}) }, async () => {
+
+    // Zámek řádku žádosti: souběžné vydání k téže žádosti počká a pak uvidí vazbu
+    if (zadostId) {
+      const zadost = (await client.query('SELECT hodnota, stav, poukaz_id FROM poukazy_zadosti WHERE id = $1 FOR UPDATE', [zadostId])).rows[0];
+      if (!zadost) throw new evidence.ChybaEvidence(404, 'Žádost o poukaz nebyla nalezena.');
+      if (zadost.poukaz_id || zadost.stav !== 'nova') throw new evidence.ChybaEvidence(409, 'Tato žádost už je vyřízená nebo má svůj poukaz. Obnovte stránku.');
+      if (Number(zadost.hodnota) !== hodnotaCislo) throw new evidence.ChybaEvidence(409, 'Částka se liší od žádosti o poukaz.');
+    }
 
     // Plastová karta: musí existovat, být prázdná a nezablokovaná. Zámek řádku
     // karty brání tomu, aby se na ni souběžně nahrály dva poukazy.
@@ -268,6 +345,8 @@ router.post('/', vyzadovatAdmina, async (req, res) => {
       await client.query("INSERT INTO poukazove_karty_udalosti (karta_id, akce, poukaz_id, poznamka) VALUES ($1,'nahrani',$2,$3)",
         [karta.id, poukaz.id, `${hodnotaCislo} Kč${druh === 'dar' ? ' (dar)' : ''}`]);
     }
+
+    if (zadostId) await client.query("UPDATE poukazy_zadosti SET poukaz_id = $1, stav = 'vyrizena' WHERE id = $2", [poukaz.id, zadostId]);
 
     let prodej = null;
     if (platba) {
@@ -392,33 +471,55 @@ router.post('/:id/platba', vyzadovatAdmina, async (req, res) => {
       if (data.castka != null && data.castka !== hodnota) {
         throw new evidence.ChybaEvidence(400, `Částečná úhrada poukazu není podporovaná – zapište celou hodnotu ${hodnota} Kč.`);
       }
-      let platba;
+      // Poukaz z žádosti z e-shopu = prodej s účtenkou (přímá platba i přiřazená volná platba):
+      // peníze se počítají do tržeb jednou tady a při čerpání už ne (vydano_prodej_id).
+      const zZadosti = (await client.query('SELECT id FROM poukazy_zadosti WHERE poukaz_id = $1', [poukaz.id])).rows.length > 0;
+      let platba, prodej = null;
+      // účtenka nese datum přijetí peněz (u volné platby den, kdy přišla)
+      const vystavitUctenku = async (zpusob, datum) => {
+        const polozky = [{ nazev: `Dárkový poukaz ${hodnota} Kč`, typ: 'poukaz', pocet: 1, cena: hodnota, poukaz_kod: poukaz.kod, platnost_do: datumPlatnosti(platnostNovehoPoukazu()) }];
+        return (await client.query(
+          `INSERT INTO prodejna_prodeje (zakaznik, platba, poznamka, polozky, celkem, mezisoucet, sleva, datum)
+           VALUES ($1,$2,$3,$4,$5,$5,0,COALESCE($6::timestamptz, NOW())) RETURNING *`,
+          [poukaz.kupujici_jmeno || null, zpusob, `Prodej dárkového poukazu ${poukaz.kod}`, JSON.stringify(polozky), hodnota, datum])).rows[0];
+      };
       if (data.platba_id) {
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['volna-platba:' + data.platba_id]);
         const { platba: volna, volno } = await evidence.volnaCastPlatby(client, data.platba_id);
         if (!volna || volna.zdroj_typ !== 'volna' || volna.typ !== 'prijem') throw new evidence.ChybaEvidence(400, 'Přiřadit jde jen volnou platbu (bez dokladu).');
         if (volno < hodnota) throw new evidence.ChybaEvidence(400, `Z platby zbývá k přiřazení jen ${volno} Kč – poukaz za ${hodnota} Kč jí uhradit nejde (částečná úhrada není podporovaná).`);
         await evidence.overitUcelVolnePlatby(client, volna, 'poukaz');
+        // Dočasně: účtenka by nesla datum přijetí a zpětně změnila uzávěrku (docs/poukazy-eshop-uzaverky.md)
+        if (zZadosti && dnesVPraze(new Date(volna.prijato_at)) < dnesVPraze()) {
+          throw new evidence.ChybaEvidence(409, 'Platbu přijatou v dřívější den zatím nejde k poukazu z e-shopu přiřadit – změnila by už uzavřený den. Poukaz zůstává nezaplacený, platbu nezapisujte znovu.');
+        }
         await client.query('INSERT INTO platby_prirazeni (klic, platba_id, poukaz_id, castka) VALUES ($1,$2,$3,$4)', ['prirazeni-poukaz:' + b.klic, volna.id, poukaz.id, hodnota]);
         platba = volna;
+        // jen účtenka – platba už v evidenci je (a u pultu i v EET), nová nevzniká
+        if (zZadosti) prodej = await vystavitUctenku(volna.zpusob, volna.prijato_at);
       } else {
         // karta_online = kartou na dálku (e-shop, platební odkaz) – platba bez osobního kontaktu, EET ji neeviduje
         if (!['hotovost', 'karta', 'qr', 'prevod', 'karta_online'].includes(data.zpusob)) throw new evidence.ChybaEvidence(400, 'Vyberte způsob platby.');
         const naDalku = data.zpusob === 'prevod' || data.zpusob === 'karta_online';
-        platba = await evidence.zapsatPlatbu(client, { klic: `poukaz:${poukaz.id}:platba`, typ: 'prijem', castka: hodnota, zpusob: data.zpusob === 'karta_online' ? 'karta' : data.zpusob,
-          okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, zdroj_typ: 'poukaz', zdroj_id: poukaz.id, urceno_k_cerpani: hodnota });
+        const zpusob = data.zpusob === 'karta_online' ? 'karta' : data.zpusob;
+        if (zZadosti) prodej = await vystavitUctenku(zpusob, null);
+        platba = await evidence.zapsatPlatbu(client, { klic: `poukaz:${poukaz.id}:platba`, typ: 'prijem', castka: hodnota, zpusob,
+          okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, urceno_k_cerpani: hodnota,
+          ...(prodej ? { prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: prodej.id } : { zdroj_typ: 'poukaz', zdroj_id: poukaz.id }) });
       }
       // platnost běží od úhrady (stejně jako u poukazu prodaného na prodejně)
       const aktivni = (await client.query(
-        "UPDATE darkove_poukazy SET stav = 'aktivni', platba_stav = 'zaplaceno', platnost_do = $2 WHERE id = $1 RETURNING *",
-        [poukaz.id, platnostNovehoPoukazu()])).rows[0];
+        "UPDATE darkove_poukazy SET stav = 'aktivni', platba_stav = 'zaplaceno', platnost_do = $2, vydano_prodej_id = COALESCE($3, vydano_prodej_id) WHERE id = $1 RETURNING *",
+        [poukaz.id, platnostNovehoPoukazu(), prodej ? prodej.id : null])).rows[0];
       await kredit.nabit(client, { poukaz: aktivni, castka: hodnota, puvod: 'zaplaceny', platba, klic: `poukaz:${poukaz.id}:nabiti` });
+      // žádost z e-shopu je úhradou vyřízená (stejná transakce, ať nezůstane viset jako nová)
+      await client.query("UPDATE poukazy_zadosti SET stav = 'vyrizena' WHERE poukaz_id = $1", [poukaz.id]);
       // EET: úhrada u pultu = tržba (určeno k čerpání); přiřazená volná platba novou tržbu netvoří
-      await eetUdalosti.zaznamenat(client, { zdroj_typ: 'poukaz', zdroj_id: poukaz.id, klic: 'platba' });
+      await eetUdalosti.zaznamenat(client, prodej && !data.platba_id ? { zdroj_typ: 'prodej', zdroj_id: prodej.id, klic: 'poukaz' } : { zdroj_typ: 'poukaz', zdroj_id: poukaz.id, klic: 'platba' });
       return aktivni;
     });
     await client.query('COMMIT');
-    const eet = await eetFronta.stavPoUlozeni(pool, [['poukaz', vysledek.id], ...(b.platba_id ? [['volna', Number(b.platba_id)]] : [])], { od });
+    const eet = await eetFronta.stavPoUlozeni(pool, [['poukaz', vysledek.id], ...(vysledek.vydano_prodej_id ? [['prodej', vysledek.vydano_prodej_id]] : []), ...(b.platba_id ? [['volna', Number(b.platba_id)]] : [])], { od });
     res.json({ ...vysledek, ...(opakovane ? { opakovane: true } : {}), ...(eet ? { eet } : {}) });
     if (!opakovane && vysledek.kupujici_email) {
       poslatKodZakaznikovi(vysledek);
@@ -432,13 +533,49 @@ router.post('/:id/platba', vyzadovatAdmina, async (req, res) => {
   }
 });
 
-// E-mail s kódem poukazu; po úspěšném odeslání se zapíše čas (doložené doručení a poučení
-// pro lhůtu odstoupení). Chyba e-mailu vydání poukazu neblokuje.
-function poslatKodZakaznikovi(poukaz) {
-  return odeslat_poukaz_zakaznikovi(poukaz)
-    .then(() => pool.query('UPDATE darkove_poukazy SET kod_odeslan_at = NOW() WHERE id = $1 AND kod_odeslan_at IS NULL', [poukaz.id]))
-    .catch(e => console.error('Email s kodem poukazu se nepodarilo odeslat:', e.message));
+// E-mail s kódem a PDF poukazu; po úspěšném odeslání se zapíše čas (doložené doručení a
+// poučení pro lhůtu odstoupení). Nic neplatí ani neaktivuje, jde ho opakovat.
+// jenKompletni = bez PDF se neposílá nic (ruční opakované odeslání z adminu).
+async function odeslatPoukaz(poukaz, { jenKompletni = false } = {}) {
+  const zapsatChybu = text => pool.query('UPDATE darkove_poukazy SET odeslani_chyba = $2 WHERE id = $1', [poukaz.id, text && String(text).slice(0, 300)])
+    .catch(e => console.error('Chybu odeslani poukazu se nepodarilo zapsat:', e.message));
+  let priloha = null, chybaPdf = null;
+  if (potrebujePdf(poukaz)) {
+    try {
+      priloha = { filename: `darkovy-poukaz-${poukaz.kod}.pdf`, content: (await vytvoritPdfPoukazu(pool, poukaz)).toString('base64') };
+    } catch (e) {
+      chybaPdf = 'PDF se nepodařilo vytvořit: ' + e.message;
+      console.error(chybaPdf);
+      if (jenKompletni) { await zapsatChybu(chybaPdf); throw new Error(chybaPdf); }
+    }
+  }
+  try {
+    await odeslat_poukaz_zakaznikovi(poukaz, priloha);
+  } catch (e) {
+    await zapsatChybu('E-mail se nepodařilo odeslat: ' + e.message);
+    throw e;
+  }
+  await pool.query('UPDATE darkove_poukazy SET kod_odeslan_at = NOW() WHERE id = $1 AND kod_odeslan_at IS NULL', [poukaz.id]);
+  await zapsatChybu(chybaPdf);
 }
+// Po vydání / úhradě: chyba odeslání operaci neblokuje
+function poslatKodZakaznikovi(poukaz) {
+  return odeslatPoukaz(poukaz).catch(e => console.error('Email s kodem poukazu se nepodarilo odeslat:', e.message));
+}
+
+// POST /api/poukazy/:id/poslat – znovu poslat kompletní poukaz (kód + PDF). Žádná platba ani aktivace.
+router.post('/:id/poslat', vyzadovatAdmina, async (req, res) => {
+  try {
+    const poukaz = (await pool.query('SELECT * FROM darkove_poukazy WHERE id = $1', [req.params.id])).rows[0];
+    if (!poukaz) return res.status(404).json({ chyba: 'Poukaz nenalezen.' });
+    if (poukaz.stav !== 'aktivni') return res.status(409).json({ chyba: 'Poslat jde jen aktivní poukaz.' });
+    if (!poukaz.kupujici_email) return res.status(400).json({ chyba: 'Poukaz nemá e-mail kupujícího.' });
+    await odeslatPoukaz(poukaz, { jenKompletni: true });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(502).json({ chyba: err.message });
+  }
+});
 
 // ═══ Vrácení peněz za poukaz – JEN odstoupení od smlouvy uzavřené na dálku (e-shop) ═══
 // Poukaz nelze směnit za hotovost (VOP). Tím nejsou dotčena zákonná práva spotřebitele:
@@ -474,7 +611,7 @@ async function platbaZaPoukaz(client, poukaz) {
   if (prima) return { platba: prima, zaplaceno: Number(prima.castka), prodejId: null };
   const pr = (await client.query(`SELECT pr.castka AS prirazeno, p.* FROM platby_prirazeni pr JOIN platby p ON p.id = pr.platba_id
     WHERE pr.poukaz_id = $1 AND NOT EXISTS (SELECT 1 FROM platby_prirazeni_storna st WHERE st.prirazeni_id = pr.id) LIMIT 1`, [poukaz.id])).rows[0];
-  if (pr) return { platba: pr, zaplaceno: Number(pr.prirazeno), prodejId: null };
+  if (pr) return { platba: pr, zaplaceno: Number(pr.prirazeno), prodejId: poukaz.vydano_prodej_id || null };
   return null;
 }
 async function vracenoZaPoukaz(client, poukaz, info) {
@@ -824,11 +961,21 @@ router.get('/zadosti/vse', vyzadovatAdmina, async (req, res) => {
 router.patch('/zadosti/:id/stav', vyzadovatAdmina, async (req, res) => {
   const { stav } = req.body;
   if (!['nova','vyrizena','zamitnuta'].includes(stav)) return res.status(400).json({ chyba: 'Neplatný stav.' });
+  const client = await pool.connect();
   try {
-    const result = await pool.query('UPDATE poukazy_zadosti SET stav=$1 WHERE id=$2 RETURNING *', [stav, req.params.id]);
-    res.json(result.rows[0]);
+    await client.query('BEGIN');
+    const zadost = (await client.query('UPDATE poukazy_zadosti SET stav=$1 WHERE id=$2 RETURNING *', [stav, req.params.id])).rows[0];
+    // zamítnutá žádost: předpřipravený nezaplacený poukaz se zruší (zaplaceného se to netýká)
+    if (stav === 'zamitnuta' && zadost && zadost.poukaz_id) {
+      await client.query("UPDATE darkove_poukazy SET stav = 'zruseny' WHERE id = $1 AND stav = 'ceka_na_platbu'", [zadost.poukaz_id]);
+    }
+    await client.query('COMMIT');
+    res.json(zadost);
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ chyba: err.message });
+  } finally {
+    client.release();
   }
 });
 

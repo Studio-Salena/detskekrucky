@@ -168,7 +168,7 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     assert.deepEqual((await q("SELECT kontaktni, okolnosti FROM platby WHERE zdroj_typ = 'objednavka' AND zdroj_id = $1", [objPredem.id])).map(p => [p.kontaktni, p.okolnosti]), [[false, 'eshop']]);
     assert.equal((await udalostiDokladu('objednavka', objPredem.id)).length, 0, 'převod předem se v EET neeviduje');
     // A10 poukaz z e-shopu zaplacený u pultu + odstoupení od nákupu (vrácení peněz = záporná tržba)
-    const epRes = await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-eshop-1', hodnota: 500, zakoupeno_kde: 'eshop' } });
+    const epRes = await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-eshop-1', hodnota: 500, zakoupeno_kde: 'eshop', admin_verze: 2 } });
     assert.equal(epRes.statusCode, 200, JSON.stringify(epRes.body));
     const ep = epRes.body;
     assert.equal((await udalostiDokladu('poukaz', ep.id)).length, 0, 'čekající poukaz bez platby tržbu netvoří');
@@ -188,7 +188,7 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     assert.equal(res.statusCode, 400);
     assert.match(res.body.chyba, /okamžiku přijetí/);
     const volna = (await zavolat(evRouter, 'post', '/volna', { body: { klic: 'eet-volna-prevod-1', zpusob: 'prevod', castka: 500 } })).body;
-    const ep2 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-eshop-2', hodnota: 500, zakoupeno_kde: 'eshop' } })).body;
+    const ep2 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-eshop-2', hodnota: 500, zakoupeno_kde: 'eshop', admin_verze: 2 } })).body;
     const predPrirazenim = await pocetUdalosti();
     res = await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(ep2.id) }, body: { klic: 'eet-prirazeni-1', platba_id: volna.id } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
@@ -208,7 +208,7 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     let vu = await volnaUdalosti(vz.id);
     assert.deepEqual(vu.map(castky), [['ceka', 1000, null, null]]);
     const puvodniVolna = vu[0];
-    const ep3 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-eshop-3', hodnota: 1000, zakoupeno_kde: 'eshop' } })).body;
+    const ep3 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-eshop-3', hodnota: 1000, zakoupeno_kde: 'eshop', admin_verze: 2 } })).body;
     res = await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(ep3.id) }, body: { klic: 'eet-prirazeni-volna-zbozi', platba_id: vz.id } });
     assert.equal(res.statusCode, 409, JSON.stringify(res.body));
     assert.match(res.body.chyba, /za zboží \/ objednávku/);
@@ -285,7 +285,7 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     assert.deepEqual(castky(await jedna('prodej', karta1.prodej.id)), ['ceka', 1000, 1000, null]);
     // 2) karta koupená v e-shopu a zaplacená kartou NA DÁLKU → do EET nic
     const predEshop = await pocetUdalosti();
-    const karta2 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-karta-eshop-1', hodnota: 1000, zakoupeno_kde: 'eshop' } })).body;
+    const karta2 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eet-karta-eshop-1', hodnota: 1000, zakoupeno_kde: 'eshop', admin_verze: 2 } })).body;
     res = await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(karta2.id) }, body: { klic: 'eet-karta-eshop-platba-1', zpusob: 'karta_online' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.equal(res.body.stav, 'aktivni');

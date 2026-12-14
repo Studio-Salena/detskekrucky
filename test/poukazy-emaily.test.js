@@ -11,12 +11,19 @@ async function mockQuery(sql, params = []) {
   if (ev) return ev;
   if (s.startsWith('CREATE TABLE') || s.startsWith('ALTER TABLE') || s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK') return {};
   if (s.startsWith('INSERT INTO poukazy_zadosti')) {
-    return { rows: [{ id: 1, hodnota: params[0], kupujici_jmeno: params[1], kupujici_email: params[2], vzhled: params[6] }] };
+    // Nový tvar: (hodnota, jmeno, email, telefon, pro_koho, venovano_od, vzkaz, vzhled='klasicky', poukaz_id)
+    return { rows: [{ id: 1, hodnota: params[0], kupujici_jmeno: params[1], kupujici_email: params[2], kupujici_telefon: params[3], pro_koho: params[4], venovano_od: params[5], vzkaz: params[6], vzhled: 'klasicky', poukaz_id: params[7] }] };
   }
   if (s.startsWith('SELECT id FROM darkove_poukazy WHERE kod')) {
     return { rows: [] }; // kód/EAN vždy "volný" - test netestuje kolize
   }
   if (s.startsWith('INSERT INTO darkove_poukazy')) {
+    // /zadost: neaktivní poukaz z e-shopu (čeká na platbu)
+    if (s.includes("'ceka_na_platbu','eshop'")) {
+      const [kod, ean, hodnota, platnostDo, kupujiciJmeno, kupujiciEmail, poznamka, venovanoOd] = params;
+      return { rows: [{ id: 1, kod, ean, hodnota, zustatek: hodnota, platnost_do: platnostDo, stav: 'ceka_na_platbu', zakoupeno_kde: 'eshop', admin_verze: 2, kupujici_jmeno: kupujiciJmeno, kupujici_email: kupujiciEmail, poznamka, venovano_od: venovanoOd, vzhled: 'klasicky', druh: 'prodej', platba_stav: 'ceka' }] };
+    }
+    // POST / (prodej na prodejně apod.)
     const [kod, ean, hodnota, platnostDo, zakoupenoKde, kupujiciJmeno, kupujiciEmail, , vzhled] = params;
     return { rows: [{ id: 1, kod, ean, hodnota, zustatek: hodnota, platnost_do: platnostDo, stav: 'aktivni', zakoupeno_kde: zakoupenoKde, kupujici_jmeno: kupujiciJmeno, kupujici_email: kupujiciEmail, vzhled }] };
   }
@@ -44,7 +51,8 @@ function nacistPoukazySMocky(zachyceneEmaily) {
     id: emailyPath, filename: emailyPath, loaded: true,
     exports: {
       odeslat_upozorneni_zadost_poukaz: async (zadost) => { zachyceneEmaily.push({ typ: 'upozorneni_zadost', zadost }); },
-      odeslat_poukaz_zakaznikovi: async (poukaz) => { zachyceneEmaily.push({ typ: 'poukaz_zakaznikovi', poukaz }); }
+      odeslat_poukaz_zakaznikovi: async (poukaz) => { zachyceneEmaily.push({ typ: 'poukaz_zakaznikovi', poukaz }); },
+      odeslat_platebni_pokyny_poukaz: async (poukaz) => { zachyceneEmaily.push({ typ: 'platebni_pokyny', poukaz }); }
     }
   };
   const router = require(routePath);
@@ -79,12 +87,14 @@ test('nová žádost o poukaz pošle upozornění majitelce', async () => {
   const handler = najitHandler(router, 'post', '/zadost');
   const res = vytvoritRes();
 
-  await handler({ ip: novaIp(), body: { hodnota: 500, kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
+  await handler({ ip: novaIp(), body: { eshop_verze: 2, hodnota: 500, kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
   await pockatNaFireAndForget();
 
   assert.equal(res.statusCode, 200);
-  assert.equal(zachycene.length, 1);
-  assert.equal(zachycene[0].typ, 'upozorneni_zadost');
+  // zákazníkovi platební pokyny + majitelce upozornění
+  assert.deepEqual(zachycene.map(e => e.typ).sort(), ['platebni_pokyny', 'upozorneni_zadost']);
+  const pokyny = zachycene.find(e => e.typ === 'platebni_pokyny').poukaz;
+  assert.equal(pokyny.stav, 'ceka_na_platbu');
 });
 
 test('vydání poukazu s e-mailem kupujícího pošle kód zákazníkovi', async () => {
@@ -93,7 +103,7 @@ test('vydání poukazu s e-mailem kupujícího pošle kód zákazníkovi', async
   const handler = najitHandler(router, 'post', '/');
   const res = vytvoritRes();
 
-  await handler({ body: { hodnota: 500, zakoupeno_kde: 'eshop', kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
+  await handler({ body: { hodnota: 500, zakoupeno_kde: 'eshop', admin_verze: 2, kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
   await pockatNaFireAndForget();
 
   assert.equal(res.statusCode, 200);
@@ -129,20 +139,14 @@ test('vydání poukazu uloží zvolený vzhled, neznámý vzhled odmítne', asyn
   assert.match(spatne.body.chyba, /vzhled/);
 });
 
-test('žádost o poukaz: vzhled z e-shopu (klasický / vánoční) se uloží, jiný se odmítne, bez volby klasický', async () => {
+test('žádost z e-shopu: vzhled vždy klasicky, neaktivní poukaz s věnováním a vazbou', async () => {
   const zachycene = [];
   const handler = najitHandler(nacistPoukazySMocky(zachycene), 'post', '/zadost');
-  let res = vytvoritRes();
-  await handler({ ip: novaIp(), body: { hodnota: 1000, vzhled: 'vanocni', kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
+  const res = vytvoritRes();
+  await handler({ ip: novaIp(), body: { eshop_verze: 2, hodnota: 1000, vzhled: 'vanocni', venovano_od: 'od babičky', kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
   await pockatNaFireAndForget();
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.vzhled, 'vanocni');
-  assert.equal(zachycene[0].zadost.vzhled, 'vanocni');
-  res = vytvoritRes();
-  await handler({ ip: novaIp(), body: { hodnota: 500, kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
-  assert.equal(res.body.vzhled, 'klasicky');
-  res = vytvoritRes();
-  await handler({ ip: novaIp(), body: { hodnota: 500, vzhled: '<b>', kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
-  assert.equal(res.statusCode, 400);
-  assert.match(res.body.chyba, /vzhled/);
+  assert.equal(res.body.vzhled, 'klasicky'); // ručně poslaný vánoční se ignoruje
+  assert.equal(res.body.venovano_od, 'od babičky');
+  assert.equal(res.body.poukaz_id, 1);
 });

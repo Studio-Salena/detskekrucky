@@ -74,7 +74,7 @@ test('PostgreSQL vrácení peněz za poukaz: odstoupení z e-shopu, lhůta, slev
     let n = 0;
     const eshopovy = async (hodnota = 500, { volnou = false, email = false } = {}) => {
       n++;
-      const vytvoren = await zavolat(poukazy, 'post', '/', { body: { klic: `eshop-poukaz-${n}`, hodnota, zakoupeno_kde: 'eshop', ...(email ? { kupujici_email: `zakaznik${n}@example.test` } : {}) } });
+      const vytvoren = await zavolat(poukazy, 'post', '/', { body: { klic: `eshop-poukaz-${n}`, hodnota, zakoupeno_kde: 'eshop', admin_verze: 2, ...(email ? { kupujici_email: `zakaznik${n}@example.test` } : {}) } });
       assert.equal(vytvoren.statusCode, 200, JSON.stringify(vytvoren.body));
       let body = { klic: `es-plat-${n}`, zpusob: 'prevod' };
       if (volnou) body = { klic: `es-plat-${n}`, platba_id: (await zavolat(evRouter, 'post', '/volna', { body: { klic: `es-volna-${n}`, zpusob: 'prevod', castka: hodnota } })).body.id };
@@ -156,7 +156,7 @@ test('PostgreSQL vrácení peněz za poukaz: odstoupení z e-shopu, lhůta, slev
 
     // ── 4) nákup se slevou: vrací se skutečně zaplacená částka, zbytek kreditu se zruší bez peněz ──
     // (dnes systém slevu na poukaz neumí – zápis simuluje doklad úhrady 900 Kč za poukaz 1000 Kč)
-    const sl = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eshop-sleva-1', hodnota: 1000, zakoupeno_kde: 'eshop' } })).body;
+    const sl = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eshop-sleva-1', hodnota: 1000, zakoupeno_kde: 'eshop', admin_verze: 2 } })).body;
     const ev = require('../lib/evidencePlateb'), kredit = require('../lib/kreditVklady');
     { const c = await pool.connect(); try {
       await c.query('BEGIN');
@@ -179,7 +179,7 @@ test('PostgreSQL vrácení peněz za poukaz: odstoupení z e-shopu, lhůta, slev
     // ── 5) plastová karta koupená online: nevylučuje se; vratka k účtence prodeje karty ──
     const karta = (await zavolat(karty, 'post', '/', { body: {} })).body;
     assert.ok(karta && karta.ean, JSON.stringify(karta));
-    const kp = (await zavolat(poukazy, 'post', '/', { body: { klic: 'karta-online-1', hodnota: 700, karta_ean: karta.ean, platba: 'prevod', zakoupeno_kde: 'eshop' } })).body;
+    const kp = (await zavolat(poukazy, 'post', '/', { body: { klic: 'karta-online-1', hodnota: 700, karta_ean: karta.ean, platba: 'prevod', zakoupeno_kde: 'eshop', admin_verze: 2 } })).body;
     assert.ok(kp.prodej && kp.karta, JSON.stringify(kp));
     nl = await nahled(kp.id, dnes);
     assert.equal(nl.lze, 700, JSON.stringify(nl));

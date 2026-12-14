@@ -234,7 +234,10 @@ async function kontrola(db, od) {
   const netto = (sloupce) => `COALESCE(SUM(CASE WHEN typ IN (${sloupce.plus}) THEN castka WHEN typ IN (${sloupce.minus}) THEN -castka ELSE 0 END), 0)`;
   const prodeje = (await db.query(`
     SELECT pr.id, pr.platba, pr.celkem, pr.poukaz_castka,
-      (SELECT ${netto({ plus: "'prijem'", minus: "'storno_prijmu'" })} FROM platby WHERE zdroj_typ = 'prodej' AND zdroj_id = pr.id) AS prijato,
+      (SELECT ${netto({ plus: "'prijem'", minus: "'storno_prijmu'" })} FROM platby WHERE zdroj_typ = 'prodej' AND zdroj_id = pr.id)
+        -- účtenka poukazu uhrazeného přiřazenou volnou platbou
+        + COALESCE((SELECT SUM(a.castka) FROM platby_prirazeni a JOIN darkove_poukazy d ON d.id = a.poukaz_id
+            WHERE d.vydano_prodej_id = pr.id AND NOT EXISTS (SELECT 1 FROM platby_prirazeni_storna st WHERE st.prirazeni_id = a.id)), 0) AS prijato,
       (SELECT ${netto({ plus: "'cerpani'", minus: "'storno_cerpani'" })} FROM kredit_pohyby WHERE zdroj_typ = 'prodej' AND zdroj_id = pr.id) AS cerpano
     FROM prodejna_prodeje pr WHERE pr.vytvoreno >= $1 ORDER BY pr.id`, [zacatek])).rows;
   const vratky = (await db.query(`

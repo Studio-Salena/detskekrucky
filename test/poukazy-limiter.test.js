@@ -6,16 +6,17 @@ let dalsiIp = 200;
 function novaIp() { return `10.0.1.${dalsiIp++}`; }
 
 function vytvoritMockPool() {
-  return {
-    async query(sql, params = []) {
-      const s = sql.replace(/\s+/g, ' ').trim();
-      if (s.startsWith('CREATE TABLE')) return {};
-      if (s.startsWith('INSERT INTO poukazy_zadosti')) {
-        return { rows: [{ id: 1, hodnota: params[0], kupujici_jmeno: params[1] }] };
-      }
-      throw new Error('Mock nezná dotaz: ' + s);
+  async function query(sql, params = []) {
+    const s = sql.replace(/\s+/g, ' ').trim();
+    if (s.startsWith('CREATE TABLE') || s === 'BEGIN' || s === 'COMMIT' || s === 'ROLLBACK') return {};
+    if (s.startsWith('SELECT id FROM darkove_poukazy')) return { rows: [] };
+    if (s.startsWith('INSERT INTO darkove_poukazy')) return { rows: [{ id: 1 }] };
+    if (s.startsWith('INSERT INTO poukazy_zadosti')) {
+      return { rows: [{ id: 1, hodnota: params[0], kupujici_jmeno: params[1] }] };
     }
-  };
+    throw new Error('Mock nezná dotaz: ' + s);
+  }
+  return { query, async connect() { return { query, release() {} }; } };
 }
 
 function nacistPoukazySMockPoolem() {
@@ -46,7 +47,7 @@ test('normální žádost o poukaz projde', async () => {
   const router = nacistPoukazySMockPoolem();
   const handler = najitHandler(router, 'post', '/zadost');
   const res = vytvoritRes();
-  await handler({ ip: novaIp(), body: { hodnota: 500, kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
+  await handler({ ip: novaIp(), body: { eshop_verze: 2, hodnota: 500, kupujici_jmeno: 'Jana', kupujici_email: 'jana@example.com' } }, res);
   assert.equal(res.statusCode, 200);
 });
 
@@ -58,7 +59,7 @@ test('opakované žádosti ze stejné IP jsou po pár pokusech zablokované (429
   let posledni;
   for (let i = 0; i < 6; i++) {
     posledni = vytvoritRes();
-    await handler({ ip, body: { hodnota: 500, kupujici_jmeno: 'Test', kupujici_email: `spam${i}@example.com` } }, posledni);
+    await handler({ ip, body: { eshop_verze: 2, hodnota: 500, kupujici_jmeno: 'Test', kupujici_email: `spam${i}@example.com` } }, posledni);
   }
 
   assert.equal(posledni.statusCode, 429);

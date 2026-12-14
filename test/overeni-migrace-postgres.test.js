@@ -88,6 +88,12 @@ test('ověřovací skript: neúplná kopie selže, úplná projde', { skip: pres
     const p = (await admin.query(`SELECT stav, platba_stav FROM ${uplne}.darkove_poukazy WHERE kod = 'DK-OV-1'`)).rows[0];
     assert.deepEqual(p, { stav: 'aktivni', platba_stav: 'historicky' });
 
+    // 2c) platba zapsaná před ověřením (běžící produkce) není chyba – migrace ji jen nesmí změnit ani přidat další
+    await admin.query(`INSERT INTO ${uplne}.platby (klic, typ, castka, zpusob, okolnosti, kontaktni, prijato_at, zdroj_typ) VALUES ('ov-volna-1', 'prijem', 100, 'prevod', 'eshop', false, NOW(), 'volna')`);
+    r = spustit(uplne);
+    assert.equal(r.kod, 0, r.vystup);
+    assert.equal(r.zprava.nove_tabulky_radky.platby, 1);
+
     // 3) skript odmítne nelokální cíl a databázi bez „kopie/test/sim“ v názvu
     const ciz = spawnSync(process.execPath, [SKRIPT, 'postgres://u@db.example.com/dk_kopie'], { encoding: 'utf8' });
     assert.notEqual(ciz.status, 0); assert.match(ciz.stderr, /není lokální/);

@@ -653,7 +653,7 @@ const VETA_POUKAZ_HOTOVOST = 'Poukaz nelze směnit za hotovost. Tím nejsou dot�
 // U poukazu koupeného přes e-shop (smlouva na dálku) obsahuje i poučení o odstoupení,
 // vzorový formulář a VOP – odeslání tohoto e-mailu je doložené poučení a převzetí
 // (darkove_poukazy.kod_odeslan_at, lhůta odstoupení v routes/poukazy.js).
-async function odeslat_poukaz_zakaznikovi(poukaz) {
+async function odeslat_poukaz_zakaznikovi(poukaz, priloha = null) {
   const platnost = new Date(poukaz.platnost_do).toLocaleDateString('cs-CZ');
   const obsahHtml = `
     <p style="margin:0 0 4px 0;font-size:15px">Ahoj${poukaz.kupujici_jmeno ? ' ' + escH(poukaz.kupujici_jmeno) : ''},</p>
@@ -666,16 +666,55 @@ async function odeslat_poukaz_zakaznikovi(poukaz) {
         <div style="font-size:14px">Platnost do: <strong>${platnost}</strong></div>
       </td></tr>
     </table>
-    <p style="margin:16px 0 0 0;font-size:13px;color:${BARVA_TEXT_TLUMENY}">Kód zadejte při placení na e-shopu do pole "Mám dárkový poukaz", nebo ho nahlaste na prodejně.</p>
+    <p style="margin:16px 0 0 0;font-size:13px;color:${BARVA_TEXT_TLUMENY}">Kód zadejte při placení na e-shopu do pole "Mám dárkový poukaz", nebo ho nahlaste na prodejně.${priloha ? ' V příloze najdete poukaz v PDF k vytištění.' : ''}</p>
     <p style="margin:12px 0 0 0;font-size:13px;color:${BARVA_TEXT_TLUMENY}">${escH(VETA_POUKAZ_HOTOVOST)}</p>
     ${poukaz.zakoupeno_kde === 'eshop' ? pravniCastPotvrzeni() : ''}`;
 
   await odeslatEmail({
     to: poukaz.kupujici_email,
     subject: 'Váš dárkový poukaz – Dětské krůčky',
+    ...(priloha ? { attachments: [priloha] } : {}),
     html: obalitBrandovanyEmail({ nadpis: 'Váš dárkový poukaz', obsahHtml })
   });
   console.log('Email s kodem poukazu odeslan na:', poukaz.kupujici_email);
+}
+
+// Variabilní symbol poukazu: '9' + id. Běžné objednávky mají VS ve tvaru YYMMNN
+// (routes/objednavky.js), takže VS poukazu s nimi nikdy nekoliduje.
+function vsPoukazu(poukaz) { return '9' + String(poukaz.id).padStart(8, '0'); }
+
+// Platební údaje k nezaplacenému poukazu (stav ceka_na_platbu): bankovní převod s QR
+// a unikátním VS. Posílá se po odeslání žádosti z e-shopu a jde ho poslat znovu z adminu.
+// Poukaz je použitelný až po ručním potvrzení úhrady (POST /api/poukazy/:id/platba).
+async function odeslat_platebni_pokyny_poukaz(poukaz) {
+  const castka = Number(poukaz.hodnota);
+  const vs = vsPoukazu(poukaz);
+  const platnost = new Date(poukaz.platnost_do).toLocaleDateString('cs-CZ');
+  const radek = (popisek, hodnota) => `<tr><td style="padding:4px 0;font-size:14px;color:${BARVA_TEXT_TLUMENY}">${popisek}</td><td style="padding:4px 0 4px 16px;font-size:14px;font-weight:700;color:${BARVA_ZNACKA}">${escH(hodnota)}</td></tr>`;
+  const obsahHtml = `
+    <p style="margin:0 0 4px 0;font-size:15px">Ahoj${poukaz.kupujici_jmeno ? ' ' + escH(poukaz.kupujici_jmeno) : ''},</p>
+    <p style="margin:0 0 20px 0;font-size:14px;color:${BARVA_TEXT_TLUMENY}">děkujeme za objednávku dárkového poukazu. K dokončení prosím uhraďte částku bankovním převodem – ideálně přes QR kód níže:</p>
+    <table role="presentation" style="width:100%;background:${BARVA_POZADI_BOX};border:1px solid ${BARVA_RAMECEK};border-radius:8px">
+      <tr><td style="padding:18px 20px">
+        <table role="presentation" style="width:100%">
+          ${radek('Částka k úhradě:', castka.toLocaleString('cs-CZ') + ' Kč')}
+          ${radek('Číslo účtu (IBAN):', UCET_IBAN)}
+          ${radek('Variabilní symbol:', vs)}
+          ${radek('Zpráva pro příjemce:', 'Darkovy poukaz')}
+        </table>
+        <div style="text-align:center;margin-top:14px">
+          <img src="${qrPlatbaUrl(castka, vs, 'Darkovy poukaz Detske krucky')}" width="150" height="150" alt="QR platba" style="border-radius:6px">
+        </div>
+      </td></tr>
+    </table>
+    <p style="margin:16px 0 0 0;font-size:13px;color:${BARVA_TEXT_TLUMENY}">Po přijetí platby vám obratem pošleme kód poukazu (platnost do ${platnost}). <strong>Do zaplacení není poukaz aktivní a nejde uplatnit.</strong></p>
+    <p style="margin:12px 0 0 0;font-size:13px;color:${BARVA_TEXT_TLUMENY}">${escH(VETA_POUKAZ_HOTOVOST)}</p>`;
+  await odeslatEmail({
+    to: poukaz.kupujici_email,
+    subject: 'Platební údaje k dárkovému poukazu – Dětské krůčky',
+    html: obalitBrandovanyEmail({ nadpis: 'Platba za dárkový poukaz', obsahHtml })
+  });
+  console.log('Platebni pokyny k poukazu odeslany na:', poukaz.kupujici_email);
 }
 
 // Zkušební e-mail – pro ověření, že server umí odesílat (RESEND_API_KEY + ověřená doména)
@@ -713,4 +752,4 @@ async function odeslat_dohled_eet({ prijemci, predmet, text }) {
     html: obalitBrandovanyEmail({ nadpis: 'Evidence tržeb (EET)', obsahHtml: `<pre style="white-space:pre-wrap;font-family:inherit">${escH(text)}</pre>` }) });
 }
 
-module.exports = { odeslat_dohled_eet, odeslat_fakturu, odeslat_storno,odeslat_potvrzeni, odeslat_upozorneni_objednavky, odeslat_email_zmena_stavu, odeslat_potvrzeni_rezervace, odeslat_potvrzeni_terminu, odeslat_upozorneni_rezervace, odeslat_potvrzeni_vratky, odeslat_upozorneni_vratky, odeslat_potvrzeni_poradna, odeslat_upozorneni_poradna, odeslat_upozorneni_zadost_poukaz, odeslat_poukaz_zakaznikovi, odeslat_overeni_emailu, odeslat_test, escH };
+module.exports = { odeslat_dohled_eet, odeslat_fakturu, odeslat_storno,odeslat_potvrzeni, odeslat_upozorneni_objednavky, odeslat_email_zmena_stavu, odeslat_potvrzeni_rezervace, odeslat_potvrzeni_terminu, odeslat_upozorneni_rezervace, odeslat_potvrzeni_vratky, odeslat_upozorneni_vratky, odeslat_potvrzeni_poradna, odeslat_upozorneni_poradna, odeslat_upozorneni_zadost_poukaz, odeslat_poukaz_zakaznikovi, odeslat_platebni_pokyny_poukaz, odeslat_overeni_emailu, odeslat_test, escH };

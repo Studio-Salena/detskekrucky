@@ -68,6 +68,9 @@ require.cache[cestaEmaily] = { id: cestaEmaily, filename: cestaEmaily, loaded: t
 const POVINNE = ['prodejna_prodeje', 'vratky', 'objednavky', 'objednavky_polozky', 'darkove_poukazy', 'poukazy_pouziti', 'sklad', 'pohyby_skladu'];
 const VOLITELNE = ['faktury', 'promo_pouziti', 'poukazove_karty', 'nakupni_faktury'];
 const FINANCNI_TABULKY = [...POVINNE, ...VOLITELNE];
+// Evidence, která na produkci už může mít řádky: porovnává se před a po migraci (počet i obsah)
+const EVIDENCE_BEZE_ZMENY = ['platby', 'kredit_vklady'];
+const OTISKOVANE = [...FINANCNI_TABULKY, ...EVIDENCE_BEZE_ZMENY];
 const POVINNE_PO_MIGRACI = ['platby', 'platby_prirazeni', 'platby_prirazeni_storna', 'kredit_pohyby', 'kredit_vklady', 'kredit_casti',
   'kredit_vklady_zdroje', 'dobirky', 'dobirky_vyuctovani', 'operace_klice', 'prodejna_klice', 'eet_udalosti',
   'eet_udalosti_radky', 'eet_pokusy', 'eet_provoz', 'eet_dohled'];
@@ -116,7 +119,7 @@ async function soucty() {
 
 async function snimek(sloupcePred, faze) {
   const obsah = {};
-  for (const t of FINANCNI_TABULKY) {
+  for (const t of OTISKOVANE) {
     if (!(await existuje(t))) continue;
     const sl = sloupcePred ? sloupcePred[t] : await sloupce(t);
     if (!sl) continue;
@@ -150,7 +153,7 @@ async function spustitMigrace(kolo) {
 (async () => {
   for (const t of POVINNE) if (!(await existuje(t))) chyby.chybejici_povinne.push(t);
   const sloupcePred = {};
-  for (const t of FINANCNI_TABULKY) if (await existuje(t)) sloupcePred[t] = await sloupce(t);
+  for (const t of OTISKOVANE) if (await existuje(t)) sloupcePred[t] = await sloupce(t);
   const pred = await snimek(sloupcePred, 'před');
   const migrace1 = await spustitMigrace(1);
   const migrace2 = await spustitMigrace(2);
@@ -175,7 +178,8 @@ async function spustitMigrace(kolo) {
   for (const t of ['platby', 'kredit_pohyby', 'kredit_vklady', 'prodejna_klice', 'eet_udalosti']) {
     if (await existuje(t)) nove[t] = await bezpecne(`počet ${t}`, async () => Number((await pool.query(`SELECT COUNT(*) n FROM ${t}`)).rows[0].n));
   }
-  if (nove.platby > 0 || nove.kredit_vklady > 0) chyby.rozdily_dat.push('migrace vytvořila platby nebo vklady kreditu - historie se nemá doplňovat');
+  // Tabulka, která před migrací neexistovala, musí zůstat prázdná (pred = 0)
+  if (EVIDENCE_BEZE_ZMENY.some(t => nove[t] > (pred.obsah[t] ? pred.obsah[t].pocet : 0))) chyby.rozdily_dat.push('migrace vytvořila platby nebo vklady kreditu - historie se nemá doplňovat');
   const eet = {};
   for (const t of EET_PRAZDNE_PO_MIGRACI) {
     if (!(await existuje(t))) continue;

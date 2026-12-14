@@ -8,7 +8,7 @@ const { MAX_MB, MAX_BYTES, overitSoubor } = require('../lib/overeniObrazku');
 
 // Obrázek dlaždice "Dárkové poukazy" v rozcestníku e-shopu. Není to kategorie
 // v tabulce kategorie, takže se drží v tabulce nastaveni jako { url, key }.
-// Bez nahraného obrázku e-shop ukáže výchozí náhled poukazu (poukaz-dlazdice.png).
+// Bez nahraného obrázku e-shop ukáže univerzální poukaz (poukaz-univerzalni.jpg).
 // Vánoční poukaz (2026-10): druhá karta v dlaždici, { vanocni: { url, key, zobrazit } };
 // bez nahraného obrázku výchozí vanocni-poukaz-dlazdice.jpg, zobrazit výchozí ano.
 const KLIC = 'poukazDlazdice';

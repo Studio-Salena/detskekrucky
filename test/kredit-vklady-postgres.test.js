@@ -163,7 +163,7 @@ test('PostgreSQL kredit po vkladech, poukazy z e-shopu, Zahodit, opravy, zámek 
     assert.equal(cerDar.eet_pravidlo, 'nevyreseno', 'darovaný kredit zůstává výslovně nevyřešený');
 
     // ── 4) poukaz z e-shopu: žádost → platba → aktivace ──
-    res = await zavolat(poukazy, 'post', '/', { body: { klic: 'eshop-poukaz-1', hodnota: 500, zakoupeno_kde: 'eshop', kupujici_email: 'jana@example.com' } });
+    res = await zavolat(poukazy, 'post', '/', { body: { klic: 'eshop-poukaz-1', hodnota: 500, zakoupeno_kde: 'eshop', admin_verze: 2, kupujici_email: 'jana@example.com' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     const eshopP = res.body;
     assert.deepEqual([eshopP.stav, eshopP.platba_stav], ['ceka_na_platbu', 'ceka']);
@@ -186,7 +186,7 @@ test('PostgreSQL kredit po vkladech, poukazy z e-shopu, Zahodit, opravy, zámek 
     assert.equal(Number((await q("SELECT COUNT(*) n FROM platby WHERE typ = 'prijem' AND zdroj_typ IN ('poukaz', 'volna')"))[0].n), 1, 'příjem jen jednou (volná platba)');
     // druhá platba za stejný poukaz nejde; zbytek volné platby (300) nepokryje poukaz 500
     assert.equal((await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(eshopP.id) }, body: { klic: 'ep-znovu', zpusob: 'hotovost' } })).statusCode, 409);
-    const eshop2 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eshop-poukaz-2', hodnota: 500, zakoupeno_kde: 'eshop' } })).body;
+    const eshop2 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'eshop-poukaz-2', hodnota: 500, zakoupeno_kde: 'eshop', admin_verze: 2 } })).body;
     res = await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(eshop2.id) }, body: { klic: 'ep-zbytek', platba_id: volna.id } });
     assert.equal(res.statusCode, 400);
     assert.match(res.body.chyba, /zbývá k přiřazení jen 300/);
