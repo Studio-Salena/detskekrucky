@@ -1,4 +1,5 @@
 const { Pool } = require('pg');
+const { sslNastaveni } = require('../lib/dbSsl');
 
 if (!process.env.DATABASE_URL) {
   console.error('CHYBA: DATABASE_URL není nastavena v proměnných prostředí!');
@@ -6,7 +7,7 @@ if (!process.env.DATABASE_URL) {
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false }
+  ssl: sslNastaveni()
 });
 
 module.exports = pool;
