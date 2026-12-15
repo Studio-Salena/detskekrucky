@@ -8,6 +8,7 @@ const evidence = require('../lib/evidencePlateb');
 const eetUdalosti = require('../lib/eetUdalosti');
 const eetFronta = require('../lib/eetFronta');
 const kredit = require('../lib/kreditVklady');
+const objednavkaPoukaz = require('../lib/objednavkaPoukaz');
 
 // Stavy, u kterých se zákazníkovi posílá informační e-mail o změně stavu
 // (viz STAV_OBJEDNAVKY_EMAIL v routes/emaily.js).
@@ -1036,7 +1037,8 @@ async function prehledPlatebObjednavky(db, id) {
     LEFT JOIN platby_prirazeni_storna st ON st.prirazeni_id = pr.id WHERE pr.objednavka_id = $1 ORDER BY pr.id`, [id])).rows;
   const dobirka = (await db.query('SELECT * FROM dobirky WHERE objednavka_id = $1', [id])).rows[0] || null;
   const prijato = await evidence.prijatoNaObjednavku(db, id);
-  return { objednavka: o, platby, prirazeni, dobirka, prijato, zbyva: Math.max(0, evidence.kc(Number(o.celkem) - prijato)) };
+  const kreditPult = await evidence.kreditUPultu(db, id);
+  return { objednavka: o, platby, prirazeni, dobirka, prijato, kredit_pult: kreditPult, zbyva: Math.max(0, evidence.kc(Number(o.celkem) - prijato)) };
 }
 
 // Peníze přijaté přímo na objednávku (bez přiřazených volných plateb)
@@ -1068,19 +1070,33 @@ router.post('/:id/platby', vyzadovatAdmina, (req, res) => { const od = new Date(
   if (!b.klic) throw new evidence.ChybaEvidence(400, 'Chybí identifikátor operace – obnovte stránku administrace.');
   const data = { id, zpusob: b.zpusob || null, castka: b.castka != null && b.castka !== '' ? evidence.kc(b.castka) : null,
     platba_id: b.platba_id ? Number(b.platba_id) : null, hotovost_prijato: b.hotovost_prijato != null ? Number(b.hotovost_prijato) : null,
-    ...(b.kontakt ? { kontakt: b.kontakt } : {}) };
+    ...(b.kontakt ? { kontakt: b.kontakt } : {}),
+    ...(b.zpusob === 'poukaz' ? { poukaz_kod: String(b.poukaz_kod || '').trim().toUpperCase(), doplatek: b.doplatek || null } : {}) };
   const { vysledek, opakovane } = await evidence.jednou(client, 'objednavka-platba', b.klic, data, async () => {
     const o = (await client.query('SELECT * FROM objednavky WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!o) throw new evidence.ChybaEvidence(404, 'Objednávka nenalezena.');
     if (o.stav === 'zrusena') throw new evidence.ChybaEvidence(409, 'Objednávka je zrušená.');
     if (o.platba === 'dobirka') throw new evidence.ChybaEvidence(400, 'U dobírky se zapisuje úhrada dopravci (Dobírka vybrána).');
-    const zbyva = evidence.kc(Number(o.celkem) - await evidence.prijatoNaObjednavku(client, id));
-    if (zbyva <= 0) throw new evidence.ChybaEvidence(409, 'Objednávka už je zaplacená.');
-    const castka = data.castka != null ? data.castka : zbyva;
-    if (!(castka > 0)) throw new evidence.ChybaEvidence(400, 'Neplatná částka.');
+    const zbyvaPred = evidence.kc(Number(o.celkem) - await evidence.prijatoNaObjednavku(client, id));
+    if (zbyvaPred <= 0) throw new evidence.ChybaEvidence(409, 'Objednávka už je zaplacená.');
+    // Poukaz / karta u pultu (osobní odběr): čerpání z poukazu + případný doplatek penězi, vše v této transakci.
+    // Čerpání zapíše objednávka sama (žádný nový prodej v pokladně), doplatek jde běžnou cestou níže.
+    let zbyva = zbyvaPred, cerpano = null, kreditJen = false;
+    if (data.zpusob === 'poukaz') {
+      if (data.platba_id) throw new evidence.ChybaEvidence(400, 'Poukaz nejde kombinovat s přiřazením volné platby.');
+      if (data.doplatek && !['hotovost', 'karta', 'qr'].includes(data.doplatek)) throw new evidence.ChybaEvidence(400, 'Doplatek jde zaplatit hotově, kartou nebo QR u pultu.');
+      cerpano = await objednavkaPoukaz.cerpatUPultu(client, { objednavka: o, kod: data.poukaz_kod, castka: data.castka, klic: b.klic, zbyva });
+      zbyva = evidence.kc(zbyva - cerpano.castka);
+      if (data.doplatek && zbyva > 0) { data.zpusob = data.doplatek; data.castka = null; } else { kreditJen = true; data.zpusob = null; data.castka = null; }
+    }
+    const castka = kreditJen ? 0 : data.castka != null ? data.castka : zbyva;
+    if (!kreditJen && !(castka > 0)) throw new evidence.ChybaEvidence(400, 'Neplatná částka.');
     if (castka > zbyva) throw new evidence.ChybaEvidence(400, `Částka je vyšší, než zbývá uhradit (${zbyva} Kč).`);
-    let zapis;
-    if (data.platba_id) {
+    let zapis = cerpano ? cerpano.pohyb : null;
+    if (kreditJen) {
+      // jen čerpání z poukazu: EET (pokud je zapnuté) eviduje kontaktní čerpání zaplaceného kreditu
+      await eetUdalosti.zaznamenat(client, { zdroj_typ: 'objednavka', zdroj_id: id, klic: 'platba-' + b.klic });
+    } else if (data.platba_id) {
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['volna-platba:' + data.platba_id]);
       const { platba, volno } = await evidence.volnaCastPlatby(client, data.platba_id);
       if (!platba || platba.zdroj_typ !== 'volna' || platba.typ !== 'prijem') throw new evidence.ChybaEvidence(400, 'Přiřadit jde jen volnou platbu (bez dokladu).');
@@ -1110,7 +1126,7 @@ router.post('/:id/platby', vyzadovatAdmina, (req, res) => { const od = new Date(
     if (castka >= zbyva && ['nova', 'vyrizuje'].includes(o.stav)) {
       await client.query("UPDATE objednavky SET stav = 'zaplacena', zaplaceno_at = COALESCE(zaplaceno_at, NOW()) WHERE id = $1", [id]);
     }
-    return { zapis, ...(await prehledPlatebObjednavky(client, id)) };
+    return { zapis, ...(cerpano ? { poukaz: { kod: cerpano.poukaz.kod, cerpano: cerpano.castka, zustatek_po: evidence.kc(Number(cerpano.poukaz.zustatek) - cerpano.castka) } } : {}), ...(await prehledPlatebObjednavky(client, id)) };
   });
   return opakovane ? { ...vysledek, opakovane: true } : vysledek;
 }, async () => {
@@ -1221,11 +1237,20 @@ router.patch('/:id/stav', vyzadovatAdmina, async (req, res) => {
 
     if (stav === 'zrusena' && puvodniStav !== 'zrusena') {
       // Přijaté peníze se musí nejdřív vrátit (zapsat vrácení), jinak by zůstaly bez dokladu
-      const prijatoNaZrusenou = await evidence.prijatoNaObjednavku(client, req.params.id);
+      const prijatoNaZrusenou = await evidence.prijatoPenezi(client, req.params.id);
       if (prijatoNaZrusenou > 0) {
         await client.query('ROLLBACK');
         return res.status(409).json({ chyba: `Na objednávce je přijato ${prijatoNaZrusenou} Kč. Před zrušením zapište vrácení peněz.` });
       }
+      // Čerpání poukazu u pultu (osobní odběr) se vrátí na poukaz přesně jednou; je-li evidované v EET, zrušení nejde
+      if (await evidence.kreditUPultu(client, req.params.id) > 0) {
+        if (await evidence.maUdalostEet(client, 'objednavka', Number(req.params.id))) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ chyba: 'Čerpání poukazu u pultu je evidované v EET – objednávku nejde zrušit. Použijte vratku.' });
+        }
+        await objednavkaPoukaz.vratitCerpaniUPultu(client, Number(req.params.id), `zruseni-objednavky:${req.params.id}`);
+      }
+
       // Pokud už na tuto objednávku existuje SKUTEČNĚ PROVEDENÁ vratka (tabulka
       // vratky - založená z prodejny/admin, ne pouhá zákaznická žádost v
       // vratky_zadosti), automatické zrušení zakázat. Jinak by se sklad, který
