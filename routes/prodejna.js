@@ -288,6 +288,10 @@ router.delete('/:id', async (req, res) => {
 router.get('/vratky/vse', async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM vratky ORDER BY vytvoreno DESC');
+    // trvalý příznak nedokončené vratky objednávky hrazené poukazem (ceka_na_kredit / pravne_blokovano)
+    for (const v of result.rows) {
+      if (v.objednavka_id && !v.prodej_id) v.kredit_stav = await vratkyStrop.stavKreditu(pool, v.id).catch(() => null);
+    }
     res.json(result.rows);
   } catch (err) {
     res.status(500).json({ chyba: err.message });

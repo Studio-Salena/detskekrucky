@@ -94,6 +94,8 @@ test('PostgreSQL 4B: blokace smíšeného kreditu, opakované vratky, restart (s
     assert.deepEqual(await q("SELECT p.puvod, c.castka::int AS c FROM kredit_casti c JOIN kredit_vklady p ON p.id = c.vklad_id WHERE c.smer = 'odber' ORDER BY c.id"), [{ puvod: 'zaplaceny', c: 800 }, { puvod: 'darovany', c: 200 }]);
     const vA = (await vratka('p4bb-klic-va', o1, [vratit(1)], 0)).body;
     assert.deepEqual(await kreditInfo(vA.id), [[1000, 0, 1000, 0]], 'vratné 0: blokovaná darovaná část se vrací jako první');
+    const priznak = async id => ((await zavolat(prodejna, 'get', '/vratky/vse')).body.find(x => x.id === id) || {}).kredit_stav;
+    assert.equal((await priznak(vA.id)).stav, 'pravne_blokovano', 'darovaný/smíšený kredit: odlišený právní blok, ne „čeká na kredit“');
     const pred = { kredit: await stavKreditu(pk.id), eventy: await pocetUdalosti(), pripsani: (await q("SELECT COUNT(*)::int n FROM kredit_pohyby WHERE typ = 'pripsani'"))[0].n, pouziti: (await q('SELECT COUNT(*)::int n FROM poukazy_pouziti'))[0].n };
     const beze = async () => assert.deepEqual({ kredit: await stavKreditu(pk.id), eventy: await pocetUdalosti(), pripsani: (await q("SELECT COUNT(*)::int n FROM kredit_pohyby WHERE typ = 'pripsani'"))[0].n, pouziti: (await q('SELECT COUNT(*)::int n FROM poukazy_pouziti'))[0].n }, pred, 'žádný zápis');
     res = await pripsat(pk, 'p4bb-klic-pa', 1000, vA.id);
@@ -312,6 +314,36 @@ test('PostgreSQL 4B: společný strop peněžních a kreditních vratek vůči h
       // zboží penězi nad hodnotu zboží u kreditní objednávky dál nejde (strop zachován)
       const pkE = (await kreditovaObjednavka([[2, 500]], 500, false)).o;
       assert.equal((await vratka('p4bs-klic-dE', pkE, [vratit(2)], 100, 'karta')).statusCode, 400);
+      // 9) trvalý příznak „čeká na vrácení kreditu“: viditelný v seznamu vratek do dokončení
+      const prizn = async id => ((await zavolat(prodejna, 'get', '/vratky/vse')).body.find(x => x.id === id) || {}).kredit_stav;
+      const pkF = (await vydat('p4bs-klic-pkF', { hodnota: 1000, platba: 'hotovost' })).body;
+      const oF = await objednavka([[1, 250, 4]]);
+      await q('UPDATE objednavky SET celkem = 1150, doprava_cena = 150 WHERE id = $1', [oF]);
+      assert.equal((await platit(oF, { klic: 'p4bs-klic-oF', zpusob: 'poukaz', poukaz_kod: pkF.kod, doplatek: 'karta', kontakt: 'osobni' })).statusCode, 200);
+      const vrF = (klic, castka, dopravne) => zavolat(prodejna, 'post', '/vratky', { body: { klic, objednavka_id: oF, polozky: [vratit(1)], castka, dopravne, zpusob_vraceni: 'karta' } });
+      const f1 = (await vrF('p4bs-klic-f1', 50, 50)).body;
+      const pz = await prizn(f1.id);
+      assert.deepEqual([pz.stav, pz.zbyva_vratit], ['ceka_na_kredit', 250], 'dopravné se do hodnoty zboží nepočítá');
+      // opakované částečné vratky dopravného do součtu zaplacené dopravy 150
+      assert.equal((await vrF('p4bs-klic-f2', 50, 50)).statusCode, 200);
+      assert.equal((await vrF('p4bs-klic-f3', 50, 50)).statusCode, 200);
+      assert.equal((await vrF('p4bs-klic-f4', 1, 1)).statusCode, 400, 'dopravné nad zaplacenou dopravu');
+      assert.equal(Number((await q('SELECT SUM(dopravne) s FROM vratky WHERE objednavka_id = $1', [oF]))[0].s), 150);
+      // dokončení kreditem odstraní příznak
+      assert.equal((await pripsat(pkF, 'p4bs-klic-fp', 250, f1.id)).statusCode, 200);
+      assert.equal(await prizn(f1.id), null);
+      assert.equal((await prizn((await q('SELECT id FROM vratky WHERE objednavka_id = $1 ORDER BY id DESC LIMIT 1', [oF]))[0].id)).stav, 'ceka_na_kredit');
+      // souběh dopravného (dvakrát 100 z 150 u druhé objednávky) a duplicitní odeslání téhož klíče
+      const oG = await objednavka([[1, 250, 4]]);
+      await q('UPDATE objednavky SET celkem = 1150, doprava_cena = 150 WHERE id = $1', [oG]);
+      assert.equal((await platit(oG, { klic: 'p4bs-klic-oG', zpusob: 'poukaz', poukaz_kod: (await vydat('p4bs-klic-pkG', { hodnota: 1000, platba: 'hotovost' })).body.kod, doplatek: 'karta', kontakt: 'osobni' })).statusCode, 200);
+      const vrG = (klic, d) => zavolat(prodejna, 'post', '/vratky', { body: { klic, objednavka_id: oG, polozky: [vratit(1)], castka: d, dopravne: d, zpusob_vraceni: 'karta' } });
+      const par = await Promise.all([vrG('p4bs-klic-g1', 100), vrG('p4bs-klic-g2', 100)]);
+      assert.deepEqual(par.map(r => r.statusCode).sort(), [200, 400], 'souběh: jen jedna vratka dopravného 100 z 150');
+      const dup = await Promise.all([vrG('p4bs-klic-g3', 50), vrG('p4bs-klic-g3', 50)]);
+      assert.ok(dup.every(r => r.statusCode === 200), JSON.stringify(dup.map(r => r.body)));
+      assert.equal((await q('SELECT COUNT(*)::int n FROM vratky WHERE objednavka_id = $1', [oG]))[0].n, 2, 'duplicitní klíč = jedna vratka');
+      assert.equal(Number((await q('SELECT SUM(dopravne) s FROM vratky WHERE objednavka_id = $1', [oG]))[0].s), 150);
       const kontrola = await zavolat(nacist('evidencePlateb'), 'get', '/kontrola', {});
       assert.deepEqual(kontrola.body.rozdily, [], JSON.stringify(kontrola.body.rozdily));
     }

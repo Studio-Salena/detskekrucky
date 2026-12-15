@@ -6942,7 +6942,7 @@ async function loadVratky() {
       <td>${new Date(v.vytvoreno).toLocaleDateString('cs-CZ')}</td>
       <td>${v.prodej_id ? '#'+Number(v.prodej_id) : v.objednavka_id ? 'obj. #'+Number(v.objednavka_id) : '—'}</td>
       <td>${(v.polozky||[]).map(x=>`${escH(x.nazev)} vel.${escH(x.velikost)} x${escH(x.pocet)}`).join(', ')}</td>
-      <td><strong style="color:var(--brown)">${castka}</strong></td>
+      <td><strong style="color:var(--brown)">${castka}</strong>${v.kredit_stav ? (v.kredit_stav.stav === 'ceka_na_kredit' ? `<div><span class="badge" style="background:#fff3cd;color:#7a5b00" title="Zbývá vrátit kreditem na poukaz">⏳ Čeká na vrácení kreditu · ${kcFmt(v.kredit_stav.zbyva_vratit)}</span></div>` : `<div><span class="badge" style="background:#f8d7da;color:#842029" title="Darovaný, historický nebo smíšený kredit – čeká na právní rozhodnutí, systém ho nevrací">⛔ Kredit blokován (právní rozhodnutí) · ${kcFmt(v.kredit_stav.zbyva_vratit)}</span></div>`) : ''}</td>
       <td>${jak}</td>
       <td>${escH(v.duvod)||'—'}</td>
       <td>${v.vraceno_na_sklad ? '✅' : '—'}</td>

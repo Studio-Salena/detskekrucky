@@ -777,26 +777,8 @@ router.get('/vratka/:vratkaId/kredit', vyzadovatAdmina, async (req, res) => {
     const vratka = { id: vr.id, objednavka_id: vr.objednavka_id, castka: Number(vr.castka), hodnota_zbozi: st ? st.hodnota : null,
       vraceno_penize: st ? st.penize : null, vraceno_kredit: st ? st.kredit : null, zbyva_vratit: st ? Math.floor(st.zbyva) : 0 };
     if (!st) return res.json({ vratka, poukazy: [] });
-    const radky = (await pool.query(`SELECT DISTINCT k.poukaz_id FROM kredit_pohyby k WHERE k.zdroj_typ = 'objednavka' AND k.zdroj_id = $1 AND k.typ = 'cerpani' ORDER BY k.poukaz_id`, [vr.objednavka_id])).rows;
-    const poukazy = [];
-    for (const { poukaz_id } of radky) {
-      const p = (await pool.query('SELECT id, kod, ean, hodnota, zustatek, stav FROM darkove_poukazy WHERE id = $1', [poukaz_id])).rows[0];
-      if (!p) continue;
-      const x = (await pool.query(`SELECT
-          (SELECT COALESCE(SUM(CASE k.typ WHEN 'cerpani' THEN k.castka ELSE -k.castka END), 0) FROM kredit_pohyby k
-            WHERE k.poukaz_id = $1 AND k.zdroj_typ = 'objednavka' AND k.zdroj_id = $2 AND k.typ IN ('cerpani', 'storno_cerpani')) AS cerpano,
-          (SELECT COALESCE(SUM(k.castka), 0) FROM kredit_pohyby k JOIN vratky r2 ON r2.id = k.zdroj_id
-            WHERE k.typ = 'pripsani' AND k.zdroj_typ = 'vratka' AND k.poukaz_id = $1 AND r2.objednavka_id = $2) AS vraceno`, [p.id, vr.objednavka_id])).rows[0];
-      const cerpano = evidence.kc(x.cerpano), vraceno = evidence.kc(x.vraceno);
-      const lze = Math.max(0, evidence.kc(cerpano - vraceno));
-      // podporované je jen vracení zaplaceného kreditu (části v pořadí, v jakém je server vrací)
-      let podporovano = 0, zbyva = lze;
-      for (const z of await kredit.vratitelneCasti(pool, p.id, vr.objednavka_id, 'objednavka')) {
-        if (zbyva <= 0 || kredit.zakladVkladu(z) !== 'zaplaceny') break;
-        const c2 = evidence.kc(Math.min(z.volno, zbyva)); podporovano = evidence.kc(podporovano + c2); zbyva = evidence.kc(zbyva - c2);
-      }
-      poukazy.push({ id: p.id, kod: p.kod, ean: p.ean, stav: p.stav, hodnota: Number(p.hodnota), zustatek: Number(p.zustatek), cerpano, vraceno, lze, lze_podporovano: Math.floor(podporovano) });
-    }
+    const poukazy = await vratkyStrop.poukazyVratky(pool, vr.objednavka_id);
+
     res.json({ vratka, poukazy });
   } catch (err) {
     res.status(500).json({ chyba: err.message });
