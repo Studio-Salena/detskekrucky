@@ -1576,8 +1576,8 @@ body:has(.katalog-filtry.open) #back-to-top{display:none}
       <div class="form-group"><label>Vaše jméno *</label><input type="text" id="pkJmeno" placeholder="Jana Nováková"></div>
       <div class="form-group"><label>Váš e-mail *</label><input type="email" id="pkEmail" placeholder="jana@email.cz"></div>
       <div class="form-group"><label>Telefon (nepovinné)</label><input type="text" id="pkTelefon" placeholder="+420 777 123 456"></div>
-      <div class="form-group"><label>Pro koho je poukaz (nepovinné)</label><input type="text" id="pkProKoho" placeholder="např. pro vnučku Elišku"></div>
-      <div class="form-group"><label>Věnováno od (nepovinné)</label><input type="text" id="pkVenovanoOd" placeholder="např. od babičky a dědy"></div>
+      <div class="form-group"><label>Pro koho je poukaz (nepovinné)</label><input type="text" id="pkProKoho" placeholder="např. pro vnučku Elišku" maxlength="30" oninput="this.nextElementSibling.textContent=this.value.length+' / 30'"><small style="display:block;text-align:right;color:var(--text-light)">0 / 30</small></div>
+      <div class="form-group"><label>Věnováno od (nepovinné)</label><input type="text" id="pkVenovanoOd" placeholder="např. od babičky a dědy" maxlength="30" oninput="this.nextElementSibling.textContent=this.value.length+' / 30'"><small style="display:block;text-align:right;color:var(--text-light)">0 / 30</small></div>
       <div class="form-group"><label>Vzkaz (nepovinné)</label><textarea id="pkVzkaz" rows="2" placeholder="Krátký vzkaz k dárku..." style="width:100%;padding:10px;border:2px solid var(--tan-light);border-radius:10px;font-family:inherit;resize:vertical"></textarea></div>
       <p style="font-size:0.8rem;color:var(--text-light)">Po odeslání vám e-mailem přijdou platební údaje s QR kódem. Po přijetí platby vám e-mailem pošleme dárkový poukaz v PDF k vytištění.</p>
       <p style="font-size:0.8rem;color:var(--text-light)">Poukaz nelze směnit za hotovost. Tím nejsou dotčena zákonná práva spotřebitele, zejména právo na odstoupení od smlouvy, jsou-li splněny zákonné podmínky. Podrobnosti najdete v <a href="obchodni-podminky.html" target="_blank" style="color:var(--brown);font-weight:700">obchodních podmínkách</a> a v <a href="odstoupeni-od-smlouvy.html" target="_blank" style="color:var(--brown);font-weight:700">poučení o odstoupení od smlouvy</a>.</p>
@@ -4780,7 +4780,7 @@ async function odeslatZadostPoukaz() {
         closeModal('modalPoukazy');
         vybranaHodnotaPoukazu = null;
         document.querySelectorAll('.pk-hodnota-btn').forEach(b => { b.style.background='#fff'; b.style.borderColor='var(--tan-light)'; b.style.color='var(--text)'; });
-        ['pkJmeno','pkEmail','pkTelefon','pkProKoho','pkVenovanoOd','pkVzkaz'].forEach(id=>document.getElementById(id).value='');
+        ['pkJmeno','pkEmail','pkTelefon','pkProKoho','pkVenovanoOd','pkVzkaz'].forEach(id=>{ const pole=document.getElementById(id); pole.value=''; pole.dispatchEvent(new Event('input')); });
         msg.innerHTML = '';
       }, 2500);
     } else {

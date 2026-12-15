@@ -73,6 +73,13 @@ test('PostgreSQL žádost o poukaz: neaktivní poukaz, vazba, idempotence, úhra
     assert.equal(a.body.poukaz_id, p.id);
     assert.equal(maily.filter(m => m.jmeno === 'odeslat_platebni_pokyny_poukaz').length, 1);
 
+    // Jména delší než 30 znaků server odmítne a nic nezaloží
+    for (const pole of ['pro_koho', 'venovano_od']) {
+      assert.equal((await zavolat('post', '/zadost', { body: { ...telo, klic: 'zadost-dlouha-' + pole, [pole]: 'x'.repeat(31) } })).statusCode, 400, pole);
+    }
+    assert.equal((await zavolat('post', '/', { body: { hodnota: 500, platba: 'hotovost', poznamka: 'Pro: ' + 'x'.repeat(31) } })).statusCode, 400);
+    assert.equal((await q('SELECT * FROM darkove_poukazy')).length, 1);
+
     // Nezaplacený nejde ověřit ani vydat kód
     assert.equal((await zavolat('get', '/overit/:kod', { params: { kod: p.kod } })).statusCode, 400);
     assert.equal(maily.filter(m => m.jmeno === 'odeslat_poukaz_zakaznikovi').length, 0);

@@ -2055,7 +2055,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
     </div>
     <div class="form-group"><label for="pkJmeno" id="pkJmenoPopis">Jméno kupujícího (nepovinné)</label><input type="text" id="pkJmeno" placeholder="Jana Nová"></div>
     <div class="form-group"><label for="pkEmail" id="pkEmailPopis">E-mail kupujícího (nepovinné)</label><input type="email" id="pkEmail" placeholder="jana@email.cz"></div>
-    <div class="form-group"><label>Poznámka</label><input type="text" id="pkPoznamka" placeholder="Volitelné"></div>
+    <div class="form-group"><label>Poznámka</label><input type="text" id="pkPoznamka" placeholder="Volitelné, „Pro: jméno“ se vytiskne" oninput="omezitPro()"><small id="pkProPocet" style="display:block;text-align:right;color:var(--text-light)"></small></div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modalVydatPoukaz')">Zrušit</button>
       <button class="btn btn-primary" onclick="zobrazitNahledNovehoPoukazu()">👁️ Náhled poukazu</button>
@@ -2106,7 +2106,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
 
 <div class="modal-overlay" id="modalZobrazitPoukaz">
   <div class="modal" style="max-width:560px;text-align:center">
-    <h3>🎁 Poukaz vydán!</h3>
+    <h3 id="poukazNadpis">🎁 Poukaz vydán</h3>
     <div id="poukazDetail" style="margin:16px 0"></div>
     <div id="poukazPlatbaBox"></div>
     <div class="modal-footer">
@@ -7777,6 +7777,7 @@ function otevritVydatPoukaz() {
   document.getElementById('pkJmeno').value = '';
   document.getElementById('pkEmail').value = '';
   document.getElementById('pkPoznamka').value = '';
+  omezitPro();
   document.getElementById('poukazMsg').innerHTML = '';
   document.getElementById('pkKde').value = 'prodejna';
   document.getElementById('pkPlatba').value = 'hotovost';
@@ -7784,6 +7785,14 @@ function otevritVydatPoukaz() {
   prepnoutDruhPoukazu();
   upravitNovyPoukaz();
   openModal('modalVydatPoukaz');
+}
+
+// Jméno za „Pro:“ se tiskne na poukaz - nejvýš 30 znaků (stejně hlídá server)
+function omezitPro() {
+  const pole = document.getElementById('pkPoznamka');
+  const m = pole.value.match(/^(Pro:\s*)(.*)$/);
+  if (m && m[2].length > 30) pole.value = m[1] + m[2].slice(0, 30);
+  document.getElementById('pkProPocet').textContent = m ? 'Pro: ' + Math.min(m[2].length, 30) + ' / 30' : '';
 }
 
 // Dar = bez platby, nepočítá se do tržeb
@@ -7842,6 +7851,7 @@ async function zobrazitPoukazDetail(id, poukazData=null) {
   if (!poukaz) return;
   poslednePoukazData = poukaz;
 
+  document.getElementById('poukazNadpis').textContent = nadpisPoukazu(poukaz);
   const btnUctenka = document.getElementById('btnUctenkaPoukaz');
   btnUctenka.style.display = poukaz.vydano_prodej_id ? 'inline-block' : 'none';
   document.querySelectorAll('#modalZobrazitPoukaz button[onclick^="tisknoutPoukaz("], #modalZobrazitPoukaz button[onclick^="tisknoutPoukazEAN"]')
@@ -8102,6 +8112,7 @@ function jeObrazkovyPoukaz(p) { return !!obrazekPoukazu(typVzhledu(p)); }
 
 // Neuhrazený poukaz se nesmí vydat ani vytisknout (čeká na platbu, nebo byl zrušen bez ní)
 const jeNeuhrazeny = p => !!p && (p.stav === 'ceka_na_platbu' || p.platba_stav === 'ceka');
+const nadpisPoukazu = p => p.stav === 'zruseny' ? '🎁 Poukaz zrušen' : jeNeuhrazeny(p) ? '⏳ Poukaz čeká na úhradu' : '🎁 Poukaz vydán';
 function blokovatTisk(p) {
   if (!jeNeuhrazeny(p)) return false;
   alert('Poukaz není uhrazený – nejde vydat ani vytisknout. Nejdřív potvrďte platbu.');

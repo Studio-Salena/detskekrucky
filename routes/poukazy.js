@@ -161,6 +161,10 @@ router.get('/overit/:kod', async (req, res) => {
   }
 });
 
+// Jména tištěná na poukaz (Pro, Věnováno od) - delší by se na obrázku nedala přečíst
+const MAX_JMENO = 30;
+const moocDlouhe = text => String(text || '').trim().length > MAX_JMENO;
+
 // POST /api/poukazy/zadost – zákazník na e-shopu žádá o koupi poukazu (veřejné)
 router.post('/zadost', async (req, res) => {
   // Dočasná blokace nových žádostí při nasazení (env POUKAZY_ZADOSTI_VYPNUTE=true na Renderu).
@@ -184,6 +188,9 @@ router.post('/zadost', async (req, res) => {
   }
   if (!kupujici_jmeno || !kupujici_email) {
     return res.status(400).json({ chyba: 'Vyplňte prosím jméno a e-mail.' });
+  }
+  if (moocDlouhe(pro_koho) || moocDlouhe(venovano_od)) {
+    return res.status(400).json({ chyba: `Pole „Pro koho“ a „Věnováno od“ mohou mít nejvýš ${MAX_JMENO} znaků.` });
   }
   zaznamenatZadost(req.ip);
   const client = await pool.connect();
@@ -291,6 +298,10 @@ router.post('/', vyzadovatAdmina, async (req, res) => {
   const zadostId = req.body.zadost_id === undefined ? null : Number(req.body.zadost_id);
   if (zadostId !== null && (!Number.isInteger(zadostId) || zadostId <= 0 || kartaEan || zakoupeno_kde !== 'eshop' || druh !== 'prodej')) {
     return res.status(400).json({ chyba: 'Neplatná vazba na žádost o poukaz.' });
+  }
+  // Vydání ke starší žádosti přebírá její údaje beze změny, i delší
+  if (zadostId === null && String(poznamka || '').startsWith('Pro:') && moocDlouhe(String(poznamka).slice(4))) {
+    return res.status(400).json({ chyba: `Jméno za „Pro:“ může mít nejvýš ${MAX_JMENO} znaků.` });
   }
   // Prodaný poukaz bez platby (typicky žádost z e-shopu) čeká na platbu a nejde použít
   const cekaNaPlatbu = druh !== 'dar' && !platba;

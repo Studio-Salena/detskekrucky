@@ -31,3 +31,30 @@ test('admin: každý tisk poukazu nejdřív odmítne neuhrazený', () => {
     assert.match(telo, /blokovatTisk\(/, fn);
   }
 });
+
+test('admin: nadpis podle stavu poukazu', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8');
+  const radek = zacatek => html.split(/\r?\n/).find(r => r.startsWith(zacatek));
+  const nadpis = vm.runInNewContext(radek('const jeNeuhrazeny') + '\n' + radek('const nadpisPoukazu') + '\nnadpisPoukazu');
+  assert.equal(nadpis({ stav: 'ceka_na_platbu', platba_stav: 'ceka' }), '⏳ Poukaz čeká na úhradu');
+  assert.equal(nadpis({ stav: 'zruseny', platba_stav: 'ceka' }), '🎁 Poukaz zrušen');
+  assert.equal(nadpis({ stav: 'aktivni', platba_stav: 'zaplaceno' }), '🎁 Poukaz vydán');
+});
+
+test('admin: neuhrazený poukaz tisk zablokuje, uhrazený ne', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8').replace(/\r\n/g, '\n');
+  const od = html.indexOf('const jeNeuhrazeny');
+  let hlasek = 0;
+  const blok = vm.runInNewContext(html.slice(od, html.indexOf('function nahledUniverzalnihoPoukazu', od)) + '\nblokovatTisk', { alert: () => hlasek++ });
+  assert.equal(blok({ stav: 'ceka_na_platbu', platba_stav: 'ceka' }), true);
+  assert.equal(blok({ stav: 'zruseny', platba_stav: 'ceka' }), true);
+  assert.equal(blok({ stav: 'aktivni', platba_stav: 'zaplaceno' }), false);
+  assert.equal(hlasek, 2);
+});
+
+test('30 znaků v poli Pro i Věnováno od se vejde celých a čitelně', () => {
+  const jmeno = 'pro vnučku Elišku a Šimonka ♥♥';
+  assert.equal(jmeno.length, 30);
+  const svg = Sablona.svgPoukazu({ jsPDF, JsBarcode, fonty: fonty(), obrazekUrl: 'x', poukaz: { hodnota: 500, poznamka: 'Pro: ' + jmeno, venovano_od: jmeno } });
+  assert.equal(svg.split('>' + jmeno + '<').length - 1, 2);
+});
