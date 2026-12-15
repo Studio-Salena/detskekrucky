@@ -473,7 +473,8 @@ router.post('/:id/platba', vyzadovatAdmina, async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const data = { id: req.params.id, zpusob: b.zpusob || null, castka: b.castka != null ? Number(b.castka) : null, platba_id: b.platba_id ? Number(b.platba_id) : null };
+    const data = { id: req.params.id, zpusob: b.zpusob || null, castka: b.castka != null ? Number(b.castka) : null, platba_id: b.platba_id ? Number(b.platba_id) : null,
+      ...(b.kontakt ? { kontakt: b.kontakt } : {}) };
     const { vysledek, opakovane } = await evidence.jednou(client, 'poukaz-platba', b.klic, data, async () => {
       const poukaz = (await client.query('SELECT * FROM darkove_poukazy WHERE id = $1 FOR UPDATE', [req.params.id])).rows[0];
       if (!poukaz) throw new evidence.ChybaEvidence(404, 'Poukaz nenalezen.');
@@ -511,11 +512,12 @@ router.post('/:id/platba', vyzadovatAdmina, async (req, res) => {
       } else {
         // karta_online = kartou na dálku (e-shop, platební odkaz) – platba bez osobního kontaktu, EET ji neeviduje
         if (!['hotovost', 'karta', 'qr', 'prevod', 'karta_online'].includes(data.zpusob)) throw new evidence.ChybaEvidence(400, 'Vyberte způsob platby.');
-        const naDalku = data.zpusob === 'prevod' || data.zpusob === 'karta_online';
         const zpusob = data.zpusob === 'karta_online' ? 'karta' : data.zpusob;
+        const { kontaktni, kontakt_zdroj } = evidence.urcitKontakt({ zpusob, kontakt: data.kontakt, odvozeno: !(data.zpusob === 'prevod' || data.zpusob === 'karta_online') });
+        const naDalku = !kontaktni;
         if (zZadosti) prodej = await vystavitUctenku(zpusob, null);
         platba = await evidence.zapsatPlatbu(client, { klic: `poukaz:${poukaz.id}:platba`, typ: 'prijem', castka: hodnota, zpusob,
-          okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, urceno_k_cerpani: hodnota,
+          okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, kontakt_zdroj, urceno_k_cerpani: hodnota,
           ...(prodej ? { prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: prodej.id } : { zdroj_typ: 'poukaz', zdroj_id: poukaz.id }) });
       }
       // platnost běží od úhrady (stejně jako u poukazu prodaného na prodejně)

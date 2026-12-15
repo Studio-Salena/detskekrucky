@@ -1066,7 +1066,8 @@ router.post('/:id/platby', vyzadovatAdmina, (req, res) => { const od = new Date(
   const b = req.body || {};
   if (!b.klic) throw new evidence.ChybaEvidence(400, 'Chybí identifikátor operace – obnovte stránku administrace.');
   const data = { id, zpusob: b.zpusob || null, castka: b.castka != null && b.castka !== '' ? evidence.kc(b.castka) : null,
-    platba_id: b.platba_id ? Number(b.platba_id) : null, hotovost_prijato: b.hotovost_prijato != null ? Number(b.hotovost_prijato) : null };
+    platba_id: b.platba_id ? Number(b.platba_id) : null, hotovost_prijato: b.hotovost_prijato != null ? Number(b.hotovost_prijato) : null,
+    ...(b.kontakt ? { kontakt: b.kontakt } : {}) };
   const { vysledek, opakovane } = await evidence.jednou(client, 'objednavka-platba', b.klic, data, async () => {
     const o = (await client.query('SELECT * FROM objednavky WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!o) throw new evidence.ChybaEvidence(404, 'Objednávka nenalezena.');
@@ -1091,13 +1092,15 @@ router.post('/:id/platby', vyzadovatAdmina, (req, res) => { const od = new Date(
       // Osobní odběr jde zaplatit i předem převodem (QR z faktury / e-mailu) - to je
       // platba na dálku, ne u pultu, a v EET se neeviduje
       const povolene = osobne ? ['hotovost', 'karta', 'qr', 'prevod'] : ['prevod'];
-      const uPultu = osobne && data.zpusob !== 'prevod';
+      const odvozenoUPultu = osobne && data.zpusob !== 'prevod';
       if (!povolene.includes(data.zpusob)) throw new evidence.ChybaEvidence(400, `U této objednávky jde zapsat platbu: ${povolene.join(', ')}.`);
       if (data.zpusob === 'hotovost' && data.hotovost_prijato != null && data.hotovost_prijato > 0 && data.hotovost_prijato < castka) {
         throw new evidence.ChybaEvidence(400, 'Přijatá hotovost je menší než částka.');
       }
+      const { kontaktni: uPultu, kontakt_zdroj } = evidence.urcitKontakt({ zpusob: data.zpusob, kontakt: data.kontakt, odvozeno: odvozenoUPultu });
+      if (uPultu && !osobne) throw new evidence.ChybaEvidence(400, 'Osobní kontakt jde zapsat jen u osobního odběru na prodejně.');
       zapis = await evidence.zapsatPlatbu(client, { klic: 'objednavka-platba:' + b.klic, typ: 'prijem', castka, zpusob: data.zpusob,
-        okolnosti: uPultu ? 'osobni_odber' : 'eshop', kontaktni: uPultu, zdroj_typ: 'objednavka', zdroj_id: id,
+        okolnosti: uPultu ? 'osobni_odber' : 'eshop', kontaktni: uPultu, kontakt_zdroj, zdroj_typ: 'objednavka', zdroj_id: id,
         poznamka: data.zpusob === 'hotovost' && data.hotovost_prijato > 0 ? `Přijato ${data.hotovost_prijato} Kč, vráceno ${evidence.kc(data.hotovost_prijato - castka)} Kč` : null });
       // EET: platba osobního odběru u pultu = tržba (převod se neeviduje)
       await eetUdalosti.zaznamenat(client, { zdroj_typ: 'objednavka', zdroj_id: id, klic: 'platba-' + b.klic });

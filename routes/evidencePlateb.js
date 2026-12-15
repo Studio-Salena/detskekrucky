@@ -66,7 +66,7 @@ router.post('/volna', (req, res) => { const od = new Date(); return vTransakci(r
   if (!['prevod', 'hotovost', 'karta', 'qr'].includes(b.zpusob)) throw new ev.ChybaEvidence(400, 'Neplatný způsob platby.');
   const castka = kc(b.castka);
   if (!(castka > 0) || castka > 1e7) throw new ev.ChybaEvidence(400, 'Neplatná částka.');
-  const kontaktni = b.zpusob !== 'prevod';
+  const { kontaktni, kontakt_zdroj } = ev.urcitKontakt({ zpusob: b.zpusob, kontakt: b.kontakt, odvozeno: b.zpusob !== 'prevod' });
   const eetZapnute = !!eetUdalosti.aktualniKonfigurace();
   const ucel = b.ucel == null || b.ucel === '' ? null : String(b.ucel);
   if (ucel && !['zbozi', 'poukaz'].includes(ucel)) throw new ev.ChybaEvidence(400, 'Účel platby: zboží / objednávka, nebo dárkový poukaz.');
@@ -74,9 +74,9 @@ router.post('/volna', (req, res) => { const od = new Date(); return vTransakci(r
     if (!ucel) throw new ev.ChybaEvidence(400, 'Platba u pultu se eviduje v EET hned při přijetí – vyberte, zda je za zboží / objednávku, nebo na dárkový poukaz.');
     if (b.prijato_at) throw new ev.ChybaEvidence(400, 'Platbu u pultu zapište v okamžiku přijetí (bez zpětného data) – datum a čas tržby se do EET posílá hned.');
   }
-  const { vysledek } = await ev.jednou(client, 'volna', b.klic, { zpusob: b.zpusob, castka, ucel, prijato_at: b.prijato_at || null }, async () => {
+  const { vysledek } = await ev.jednou(client, 'volna', b.klic, { zpusob: b.zpusob, castka, ucel, prijato_at: b.prijato_at || null, ...(b.kontakt ? { kontakt: b.kontakt } : {}) }, async () => {
     const platba = await ev.zapsatPlatbu(client, { klic: 'volna:' + b.klic, typ: 'prijem', castka, zpusob: b.zpusob,
-      okolnosti: kontaktni ? 'prodejna' : 'eshop', kontaktni, urceno_k_cerpani: kontaktni && ucel === 'poukaz' ? castka : null,
+      okolnosti: kontaktni ? 'prodejna' : 'eshop', kontaktni, kontakt_zdroj, urceno_k_cerpani: kontaktni && ucel === 'poukaz' ? castka : null,
       prijato_at: b.prijato_at || null, zdroj_typ: 'volna', zdroj_id: null, poznamka: b.poznamka ? String(b.poznamka).slice(0, 300) : null });
     if (kontaktni) await eetUdalosti.zaznamenat(client, { zdroj_typ: 'volna', zdroj_id: platba.id, klic: 'prijeti', platbaIds: [platba.id], volnaPlatbaId: platba.id });
     return platba;

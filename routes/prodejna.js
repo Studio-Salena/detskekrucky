@@ -610,7 +610,7 @@ async function opravitEvidenciPrevodu(client, { prodej, vratka, novyProdej, nova
        AND NOT EXISTS (SELECT 1 FROM platby s WHERE s.opravuje_id = p.id) ORDER BY p.id`, [vratka.id])).rows;
   for (const r of vraceni) {
     await evidence.zapsatPlatbu(client, { klic: `${klic}:storno-vraceni:${r.id}`, typ: 'storno_vraceni', castka: r.castka, zpusob: r.zpusob,
-      okolnosti: r.okolnosti, kontaktni: r.kontaktni, zdroj_typ: 'vratka', zdroj_id: vratka.id, opravuje_id: r.id, poznamka });
+      okolnosti: r.okolnosti, kontaktni: r.kontaktni, kontakt_zdroj: r.kontakt_zdroj, zdroj_typ: 'vratka', zdroj_id: vratka.id, opravuje_id: r.id, poznamka });
   }
   if (vraceni.length && Number(novaVratka.castka) > 0 && ['hotovost', 'karta', 'qr', 'prevod'].includes(novaVratka.zpusob_vraceni)) {
     const naDalku = novaVratka.zpusob_vraceni === 'prevod';
