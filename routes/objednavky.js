@@ -1084,7 +1084,7 @@ router.post('/:id/platby', vyzadovatAdmina, (req, res) => { const od = new Date(
     let zbyva = zbyvaPred, cerpano = null, kreditJen = false;
     if (data.zpusob === 'poukaz') {
       if (data.platba_id) throw new evidence.ChybaEvidence(400, 'Poukaz nejde kombinovat s přiřazením volné platby.');
-      if (data.doplatek && !['hotovost', 'karta', 'qr'].includes(data.doplatek)) throw new evidence.ChybaEvidence(400, 'Doplatek jde zaplatit hotově, kartou nebo QR u pultu.');
+      if (data.doplatek && !['hotovost', 'karta', 'qr', 'prevod'].includes(data.doplatek)) throw new evidence.ChybaEvidence(400, 'Doplatek jde zaplatit hotově, kartou, QR nebo převodem.');
       cerpano = await objednavkaPoukaz.cerpatUPultu(client, { objednavka: o, kod: data.poukaz_kod, castka: data.castka, klic: b.klic, zbyva });
       zbyva = evidence.kc(zbyva - cerpano.castka);
       if (data.doplatek && zbyva > 0) { data.zpusob = data.doplatek; data.castka = null; } else { kreditJen = true; data.zpusob = null; data.castka = null; }

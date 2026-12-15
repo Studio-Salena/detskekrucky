@@ -118,7 +118,7 @@ test('PostgreSQL etapa 4A: poukaz / karta při osobním odběru u pultu', { skip
     const o4 = await objednavka(2000);
     assert.equal((await platit(o4, { klic: 'p4a-klic-o4a', zpusob: 'poukaz', poukaz_kod: pk3.kod, castka: 600 })).statusCode, 400);
     assert.equal((await platit(o4, { klic: 'p4a-klic-o4b', zpusob: 'poukaz', poukaz_kod: 'NEEXISTUJE' })).statusCode, 404);
-    assert.equal((await platit(o4, { klic: 'p4a-klic-o4c', zpusob: 'poukaz', poukaz_kod: pk3.kod, doplatek: 'prevod' })).statusCode, 400);
+    assert.equal((await platit(o4, { klic: 'p4a-klic-o4c', zpusob: 'poukaz', poukaz_kod: pk3.kod, doplatek: 'cek' })).statusCode, 400);
     await q("UPDATE darkove_poukazy SET platnost_do = '2020-01-01' WHERE id = $1", [pk3.id]);
     assert.equal((await platit(o4, { klic: 'p4a-klic-o4d', zpusob: 'poukaz', poukaz_kod: pk3.kod })).statusCode, 400);
     await q("UPDATE darkove_poukazy SET platnost_do = '2099-01-01' WHERE id = $1", [pk3.id]);
@@ -149,6 +149,32 @@ test('PostgreSQL etapa 4A: poukaz / karta při osobním odběru u pultu', { skip
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.equal(res.body.objednavka.stav, 'zaplacena');
     assert.equal((await udalostiDokladu('objednavka', o8)).length, 0, 'darovaný kredit se neeviduje');
+
+    // F2) doplatek převodem: okolnosti se rozlišují jako u karty a QR (osobně = kontaktní, na dálku / bez údaje = neeviduje se); hotovost kontaktní vždy
+    const pkP = (await vydat('p4a-klic-pkp', { hodnota: 500, platba: 'hotovost' })).body;
+    const oP1 = await objednavka(700);
+    res = await platit(oP1, { klic: 'p4a-klic-op1', zpusob: 'poukaz', poukaz_kod: pkP.kod, doplatek: 'prevod', kontakt: 'osobni' });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(await q("SELECT zpusob, kontaktni, kontakt_zdroj FROM platby WHERE zdroj_typ = 'objednavka' AND zdroj_id = $1", [oP1]), [{ zpusob: 'prevod', kontaktni: true, kontakt_zdroj: 'zadano' }]);
+    assert.deepEqual((await udalostiDokladu('objednavka', oP1)).map(castky), [['ceka', 700, null, 500]]);
+    const pkP2 = (await vydat('p4a-klic-pkp2', { hodnota: 500, platba: 'hotovost' })).body;
+    const oP2 = await objednavka(700);
+    res = await platit(oP2, { klic: 'p4a-klic-op2', zpusob: 'poukaz', poukaz_kod: pkP2.kod, doplatek: 'prevod', kontakt: 'dalka' });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(await q("SELECT kontaktni, kontakt_zdroj FROM platby WHERE zdroj_typ = 'objednavka' AND zdroj_id = $1", [oP2]), [{ kontaktni: false, kontakt_zdroj: 'zadano' }]);
+    assert.deepEqual((await udalostiDokladu('objednavka', oP2)).map(castky), [['ceka', 500, null, 500]], 'převod na dálku se neeviduje, čerpání ano');
+    const pkP3 = (await vydat('p4a-klic-pkp3', { hodnota: 500, platba: 'hotovost' })).body;
+    const oP3 = await objednavka(700);
+    res = await platit(oP3, { klic: 'p4a-klic-op3', zpusob: 'poukaz', poukaz_kod: pkP3.kod, doplatek: 'hotovost', kontakt: 'dalka' });
+    assert.equal(res.statusCode, 400, 'hotovost na dálku nejde');
+    res = await platit(oP3, { klic: 'p4a-klic-op3b', zpusob: 'poukaz', poukaz_kod: pkP3.kod, doplatek: 'hotovost' });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(await q("SELECT kontaktni FROM platby WHERE zdroj_typ = 'objednavka' AND zdroj_id = $1", [oP3]), [{ kontaktni: true }]);
+    // dvojí potvrzení: stejný klíč (dvojklik / opakování po výpadku) nic nezdvojí
+    const pocetPred = (await q('SELECT COUNT(*)::int n FROM platby'))[0].n;
+    res = await platit(oP3, { klic: 'p4a-klic-op3b', zpusob: 'poukaz', poukaz_kod: pkP3.kod, doplatek: 'hotovost' });
+    assert.equal(res.body.opakovane, true);
+    assert.equal((await q('SELECT COUNT(*)::int n FROM platby'))[0].n, pocetPred);
 
     // G) kontrola plateb bez rozdílů a účetnictví: žádná druhá tržba
     const kontrola = await zavolat(evRouter, 'get', '/kontrola', {});

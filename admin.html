@@ -436,6 +436,9 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
 .pos-celkem{border-top:1px solid var(--tan);padding-top:8px;font-size:1.05rem}
 .pos-celkem strong:last-child{font-size:1.45rem;color:var(--brown);font-variant-numeric:tabular-nums}
 .pos-dvojice{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.obj-plat .celou{grid-column:1/-1}
+.obj-plat .poukaz-vysl{margin:0}.obj-plat .poukaz-vysl b{font-size:1rem}
+@media(max-width:600px){.obj-plat{grid-template-columns:minmax(0,1fr)}}
 .pos-blok{background:#fff;border:1px solid var(--app-line);border-radius:10px;padding:8px 10px}
 .pos-vratit{display:flex;flex-direction:column;align-items:flex-end;font-size:0.8rem;color:var(--text-light)}
 .pos-vratit strong{font-size:1.1rem;color:var(--text)}
@@ -3436,17 +3439,19 @@ function platbyObjednavkyHtml(d) {
     // QR = zaplaceno u pultu; převod předem = přišlo na účet z domova (QR z faktury
     // nebo e-mailu) - v EET se neeviduje
     const zpusoby = osobne ? [['hotovost', '💵 Hotovost'], ['karta', '💳 Karta'], ['qr', '📱 QR u pultu'], ['poukaz', '🎁 Poukaz / karta (EAN)'], ['prevod', '🏦 Převod předem (přišlo na účet)']] : [['prevod', '🏦 Převod']];
-    akce += `<div class="pos-dvojice" style="align-items:end;margin-top:8px">
+    akce += `<div class="pos-dvojice obj-plat" style="align-items:end;margin-top:8px">
       <div class="form-group" style="margin:0"><label for="objPlatbaZpusob">Způsob</label><select id="objPlatbaZpusob" onchange="prepnoutPlatbuObj()">${zpusoby.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></div>
-      <div class="form-group" style="margin:0" id="objPlatbaCastkaPole"><label for="objPlatbaCastka" id="objPlatbaCastkaPopis">Částka Kč</label><input type="number" id="objPlatbaCastka" value="${d.zbyva}" min="1" step="0.01"></div>
-      ${osobne ? `<div class="form-group" style="margin:0;display:none" id="objPlatbaKontaktPole"><label for="objPlatbaKontakt">Okolnosti platby</label><select id="objPlatbaKontakt"><option value="">— vyberte —</option><option value="osobni">Osobní kontakt (u pultu)</option><option value="dalka">Na dálku (bez osobního kontaktu)</option></select></div>` : ''}
+      <div class="form-group" style="margin:0" id="objPlatbaCastkaPole"><label for="objPlatbaCastka" id="objPlatbaCastkaPopis">Částka Kč</label><input type="number" id="objPlatbaCastka" value="${d.zbyva}" min="1" step="0.01" oninput="zneplatnitPoukazObj()"></div>
+      ${osobne ? `<div id="objPoukazBlok" class="celou" style="display:none">
+        <div class="pos-dvojice obj-plat" style="align-items:end">
+          <div class="form-group" style="margin:0"><label for="objPoukazKod">Kód / EAN poukazu nebo karty</label><input type="text" id="objPoukazKod" autocomplete="off" inputmode="numeric" oninput="zneplatnitPoukazObj()"></div>
+          <div class="form-group" style="margin:0"><label for="objPoukazDoplatek">Zbytek doplatí</label><select id="objPoukazDoplatek" onchange="zneplatnitPoukazObj()"><option value="">— nedoplácet (zbytek zůstane k úhradě) —</option><option value="hotovost">💵 Hotově</option><option value="karta">💳 Kartou</option><option value="qr">📱 QR u pultu</option><option value="prevod">🏦 Převodem</option></select></div>
+          <button class="btn btn-outline btn-sm celou" type="button" onclick="overitPoukazObj(${d.zbyva})">🔍 Ověřit poukaz</button>
+          <div class="info-box poukaz-vysl celou" id="objPoukazNahled">Zadejte kód nebo naskenujte EAN a klikněte na Ověřit. Částku výše vyplňte jen při částečném čerpání, jinak se čerpá, co poukaz stačí.</div>
+        </div></div>` : ''}
+      ${osobne ? `<div class="form-group" style="margin:0;display:none" id="objPlatbaKontaktPole"><label for="objPlatbaKontakt" id="objPlatbaKontaktPopis">Okolnosti platby</label><select id="objPlatbaKontakt"><option value="">— vyberte —</option><option value="osobni">Osobní kontakt (u pultu)</option><option value="dalka">Na dálku (bez osobního kontaktu)</option></select></div>` : ''}
       ${osobne ? '<div class="form-group" style="margin:0" id="objPlatbaPrijatoPole"><label for="objPlatbaPrijato">Přijato hotově</label><input type="number" id="objPlatbaPrijato" placeholder="volitelné"></div>' : ''}
-      ${osobne ? `<div id="objPoukazBlok" style="display:none;flex:1 1 100%"><div class="pos-dvojice" style="align-items:end">
-        <div class="form-group" style="margin:0"><label for="objPoukazKod">Kód / EAN poukazu nebo karty</label><input type="text" id="objPoukazKod" autocomplete="off" oninput="zneplatnitPoukazObj()"></div>
-        <div class="form-group" style="margin:0"><label for="objPoukazDoplatek">Zbytek doplatí</label><select id="objPoukazDoplatek" onchange="zneplatnitPoukazObj()"><option value="">— nedoplácet (zbytek zůstane k úhradě) —</option><option value="hotovost">💵 Hotově</option><option value="karta">💳 Kartou</option><option value="qr">📱 QR u pultu</option></select></div>
-        <button class="btn btn-outline btn-sm" type="button" onclick="overitPoukazObj(${d.zbyva})">🔍 Ověřit poukaz</button></div>
-        <div class="info-box" id="objPoukazNahled" style="margin-top:6px">Zadejte kód nebo naskenujte EAN a klikněte na Ověřit. Částku výše vyplňte jen při částečném čerpání (jinak se čerpá, co poukaz stačí).</div></div>` : ''}
-      <button class="btn btn-primary btn-sm" id="objPlatbaBtn" onclick="prijmoutPlatbuObjednavky(${o.id})">💰 Přijmout platbu</button></div>`;
+      <button class="btn btn-primary btn-sm celou" id="objPlatbaBtn" onclick="prijmoutPlatbuObjednavky(${o.id})">💰 Přijmout platbu</button></div>`;
   }
   if (o.platba === 'dobirka' && !d.dobirka && o.stav !== 'zrusena') {
     akce += `<button class="btn btn-outline btn-sm" style="margin-top:8px" onclick="dobirkaVybrana(${o.id})">📦 Dobírka vybrána (zákazník zaplatil dopravci ${kc(o.celkem)})</button>`;
@@ -3464,11 +3469,37 @@ function platbyObjednavkyHtml(d) {
 // Osobní odběr: poukaz / karta u pultu. Náhled (zůstatek, čerpáno, doplatek) se spočítá před potvrzením;
 // stejný výpočet pak provede server (zůstatek a zbývající částku si ověří znovu).
 let objPoukazNahled = null;
-function zneplatnitPoukazObj() { objPoukazNahled = null; }
+const OBJ_POUKAZ_NAPOVEDA = 'Zadejte kód nebo naskenujte EAN a klikněte na Ověřit. Částku výše vyplňte jen při částečném čerpání, jinak se čerpá, co poukaz stačí.';
+function datumCesky(v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || ''));
+  return m ? Number(m[3]) + '. ' + Number(m[2]) + '. ' + m[1] : '';
+}
+// Doplatek: platí jen po ověření (zbytek > 0 a zvolený způsob), do té doby podle výběru
 function efektivniZpusobObj() {
   const zp = document.getElementById('objPlatbaZpusob').value;
   if (zp !== 'poukaz') return zp;
-  return objPoukazNahled && objPoukazNahled.doplatek > 0 ? objPoukazNahled.doplatekZpusob : (document.getElementById('objPoukazDoplatek').value || '');
+  if (objPoukazNahled) return objPoukazNahled.doplatek > 0 ? objPoukazNahled.doplatekZpusob : '';
+  return '';
+}
+// Okolnosti a přijatá hotovost se ukážou jen tam, kde se opravdu platí penězi
+function obnovitPoleObj() {
+  const ef = efektivniZpusobObj();
+  const poukaz = document.getElementById('objPlatbaZpusob').value === 'poukaz';
+  const kp = document.getElementById('objPlatbaKontaktPole');
+  if (kp) {
+    kp.style.display = ef && ef !== 'hotovost' ? '' : 'none';
+    const pop = document.getElementById('objPlatbaKontaktPopis'); if (pop) pop.textContent = poukaz ? 'Okolnosti doplatku' : 'Okolnosti platby';
+  }
+  const pp = document.getElementById('objPlatbaPrijatoPole');
+  if (pp) pp.style.display = poukaz && ef !== 'hotovost' ? 'none' : '';
+}
+function zneplatnitPoukazObj() {
+  objPoukazNahled = null;
+  // změněné údaje = nová operace (stejný klíč s jiným obsahem by server odmítl); dokončenou úhradu chrání stav objednávky
+  for (const k of Object.keys(klicoveOperace)) if (k.startsWith('obj-platba-')) hotovaOperace(k);
+  const box = document.getElementById('objPoukazNahled');
+  if (box) { box.className = 'info-box poukaz-vysl celou'; box.textContent = OBJ_POUKAZ_NAPOVEDA; }
+  obnovitPoleObj();
 }
 function prepnoutPlatbuObj() {
   const poukaz = document.getElementById('objPlatbaZpusob').value === 'poukaz';
@@ -3477,42 +3508,40 @@ function prepnoutPlatbuObj() {
   document.getElementById('objPlatbaCastkaPopis').textContent = poukaz ? 'Z poukazu Kč (nepovinné)' : 'Částka Kč';
   const castka = document.getElementById('objPlatbaCastka');
   if (poukaz) { castka.dataset.zbyva = castka.value; castka.value = ''; castka.removeAttribute('min'); } else if (castka.dataset.zbyva) { castka.value = castka.dataset.zbyva; delete castka.dataset.zbyva; castka.min = 1; }
+  document.getElementById('objPlatbaMsg').innerHTML = '';
   zneplatnitPoukazObj();
-  const ef = efektivniZpusobObj();
-  const kp = document.getElementById('objPlatbaKontaktPole'); if (kp) kp.style.display = ef && ef !== 'hotovost' ? '' : 'none';
-  const pp = document.getElementById('objPlatbaPrijatoPole'); if (pp) pp.style.display = poukaz && ef !== 'hotovost' ? 'none' : '';
 }
 async function overitPoukazObj(zbyva) {
-  const box = document.getElementById('objPoukazNahled');
-  zneplatnitPoukazObj();
+  const box = document.getElementById('objPoukazNahled'), msg = document.getElementById('objPlatbaMsg');
+  const chyba = t => { objPoukazNahled = null; box.className = 'error-msg poukaz-vysl celou'; box.textContent = t; obnovitPoleObj(); };
+  objPoukazNahled = null;
   const kod = document.getElementById('objPoukazKod').value.trim();
-  if (!kod) { box.innerHTML = '<span class="error-msg">Zadejte kód nebo EAN.</span>'; return; }
+  if (!kod) return chyba('Zadejte kód nebo EAN.');
   try {
     const res = await adminFetch(API + '/poukazy/overit/' + encodeURIComponent(kod));
     const p = await res.json();
-    if (!res.ok) { box.innerHTML = '<span class="error-msg">' + escH(p.chyba || 'Poukaz nejde ověřit.') + '</span>'; return; }
+    if (!res.ok) return chyba(p.chyba || 'Poukaz nejde ověřit.');
     const zad = document.getElementById('objPlatbaCastka').value;
     const zadana = zad ? Number(zad) : null;
     if (zadana != null && (!(zadana > 0) || zadana > p.zustatek || zadana > zbyva)) {
-      box.innerHTML = '<span class="error-msg">Částka z poukazu musí být kladná a nejvýš ' + kcFmt(Math.min(p.zustatek, zbyva)) + '.</span>'; return;
+      return chyba('Částka z poukazu musí být kladná a nejvýš ' + kcFmt(Math.min(p.zustatek, zbyva)) + '.');
     }
     const cerpat = Math.round((zadana != null ? zadana : Math.min(p.zustatek, zbyva)) * 100) / 100;
     const zbytek = Math.round((zbyva - cerpat) * 100) / 100;
     const dz = document.getElementById('objPoukazDoplatek').value;
     objPoukazNahled = { kod, zadana, cerpat, doplatek: dz ? zbytek : 0, doplatekZpusob: dz, zbytek, zustatek: p.zustatek };
-    box.innerHTML = 'Zůstatek poukazu <strong>' + kcFmt(p.zustatek) + '</strong> (platí do ' + escH(String(p.platnost_do || '').slice(0, 10)) + ')'
-      + '<br>Čerpá se <strong>' + kcFmt(cerpat) + '</strong>, zůstatek po čerpání ' + kcFmt(p.zustatek - cerpat)
-      + '<br>' + (zbytek > 0 ? (dz ? 'Doplatek <strong>' + kcFmt(zbytek) + '</strong> (' + escH(dz === 'hotovost' ? 'hotově' : dz === 'karta' ? 'kartou' : 'QR u pultu') + ')' : 'Zbývá uhradit <strong>' + kcFmt(zbytek) + '</strong> (zatím nedoplaceno)') : 'Objednávka bude celá uhrazená.');
-    prepnoutPlatbuObj_kontakt();
-  } catch (e) { box.innerHTML = '<span class="error-msg">Spojení selhalo – poukaz nejde ověřit.</span>'; }
-}
-function prepnoutPlatbuObj_kontakt() {
-  const ef = efektivniZpusobObj();
-  const kp = document.getElementById('objPlatbaKontaktPole'); if (kp) kp.style.display = ef && ef !== 'hotovost' ? '' : 'none';
-  const pp = document.getElementById('objPlatbaPrijatoPole'); if (pp) pp.style.display = ef === 'hotovost' ? '' : 'none';
+    const zpusobText = dz === 'hotovost' ? 'hotově' : dz === 'karta' ? 'kartou' : dz === 'prevod' ? 'převodem' : 'QR u pultu';
+    box.className = 'success-msg poukaz-vysl celou';
+    box.innerHTML = '✅ Poukaz ověřen' + (p.platnost_do ? ' · platí do ' + escH(datumCesky(p.platnost_do)) : '')
+      + '<br>Zůstatek <b>' + kcFmt(p.zustatek) + '</b> · čerpá se <b>' + kcFmt(cerpat) + '</b> · zůstatek po čerpání ' + kcFmt(p.zustatek - cerpat)
+      + '<br>' + (zbytek > 0 ? (dz ? 'Doplatek <b>' + kcFmt(zbytek) + '</b> (' + zpusobText + ')' : 'Zbývá uhradit <b>' + kcFmt(zbytek) + '</b> (zatím nedoplaceno)') : 'Objednávka bude celá uhrazená poukazem.');
+    if (msg) msg.innerHTML = ''; // výzva „nejdřív ověřte“ po úspěšném ověření mizí
+    obnovitPoleObj();
+  } catch (e) { chyba('Spojení selhalo – poukaz nejde ověřit.'); }
 }
 async function prijmoutPlatbuObjednavky(id) {
   const btn = document.getElementById('objPlatbaBtn'), msg = document.getElementById('objPlatbaMsg');
+  if (btn && btn.disabled) return; // už se odesílá – dvojí potvrzení
   if (btn) btn.disabled = true;
   try {
     const prijato = document.getElementById('objPlatbaPrijato');
