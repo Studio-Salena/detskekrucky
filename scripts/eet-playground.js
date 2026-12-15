@@ -88,10 +88,10 @@ async function main() {
     await zavolat(prodejna, 'post', '/', { body: { klic: 'pg-dar-prodej-' + t, platba: 'poukaz', poukaz_kod: dar.kod, polozky: [pol(500)], potvrdit_duplicitu: true } });
     // volná hotovost „na poukaz“ přiřazená poukazu z e-shopu → jen tržba z přijetí (přiřazení nic neopravuje)
     const volna = (await zavolat(evRouter, 'post', '/volna', { body: { klic: 'pg-volna-' + t, zpusob: 'hotovost', castka: 500, ucel: 'poukaz' } })).body;
-    const ep = (await zavolat(poukazy, 'post', '/', { body: { klic: 'pg-eshop-' + t, hodnota: 500, zakoupeno_kde: 'eshop' } })).body;
+    const ep = (await zavolat(poukazy, 'post', '/', { body: { klic: 'pg-eshop-' + t, hodnota: 500, zakoupeno_kde: 'eshop', admin_verze: 2 } })).body;
     const prirazeni = await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(ep.id) }, body: { klic: 'pg-prirazeni-' + t, platba_id: volna.id } });
     // poukaz z e-shopu zaplacený kartou na dálku → nic; nákup celý z poukazu u pultu → cerp_zuct
-    const ep2 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'pg-eshop-online-' + t, hodnota: 500, zakoupeno_kde: 'eshop' } })).body;
+    const ep2 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'pg-eshop-online-' + t, hodnota: 500, zakoupeno_kde: 'eshop', admin_verze: 2 } })).body;
     await zavolat(poukazy, 'post', '/:id/platba', { params: { id: String(ep2.id) }, body: { klic: 'pg-online-' + t, zpusob: 'karta_online' } });
     const pk2 = (await zavolat(poukazy, 'post', '/', { body: { klic: 'pg-poukaz2-' + t, hodnota: 1000, platba: 'hotovost', zakoupeno_kde: 'prodejna' } })).body;
     await zavolat(prodejna, 'post', '/', { body: { klic: 'pg-cerpani-' + t, platba: 'poukaz', poukaz_kod: pk2.kod, polozky: [pol(800)], potvrdit_duplicitu: true } });
