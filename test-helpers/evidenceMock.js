@@ -134,6 +134,7 @@ function obsluhaEvidence(stav, s, params = []) {
   if (s.startsWith('SELECT COUNT(*)::int n FROM platby WHERE zdroj_typ')) {
     return { rows: [{ n: e.platby.filter(r => r.zdroj_typ === 'prodej' && Number(r.zdroj_id) === Number(params[0])).length }] };
   }
+  if (s.startsWith('SELECT COALESCE(SUM(z.castka), 0) AS s FROM kredit_vklady_zdroje z')) return { rows: [{ s: 0 }] };
   if (s.startsWith('SELECT COALESCE(SUM(CASE typ WHEN \'cerpani\' THEN castka')) return { rows: [{ s: 0 }] }; // kredit poukazu čerpaný u pultu (osobní odběr)
   if (s.startsWith('SELECT COALESCE(SUM(CASE typ WHEN \'prijem\' THEN castka')) {
     const soucet = e.platby.filter(r => r.zdroj_typ === 'objednavka' && Number(r.zdroj_id) === Number(params[0]))

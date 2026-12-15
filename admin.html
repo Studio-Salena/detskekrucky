@@ -1884,6 +1884,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
     <div id="vratkaPolozky" style="display:flex;flex-direction:column;gap:10px;margin:12px 0"></div>
     <button class="btn btn-outline btn-sm" onclick="pridatVratkaRadek()">+ Přidat položku</button>
     <div class="form-group" style="margin-top:14px"><label>Částka k vrácení (Kč) *</label><input type="number" id="vratkaCastka" placeholder="0"></div>
+    <div class="form-group" id="vratkaDopravnePole"><label for="vratkaDopravne">Z toho vrácené dopravné (Kč, nepovinné)</label><input type="number" id="vratkaDopravne" min="0" step="0.01" placeholder="0"></div>
     <div class="form-group"><label for="vratkaZpusob">Jak jsme peníze vrátili *</label>
       <select id="vratkaZpusob">
         <option value="">— vyberte —</option>
@@ -1902,6 +1903,14 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
       <button class="btn btn-outline" onclick="zavritKameruVratka();closeModal('modalNovaVratka')">Zrušit</button>
       <button class="btn btn-primary" onclick="ulozitVratku()">💾 Uložit vratku</button>
     </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="modalVratkaKredit">
+  <div class="modal" style="max-width:600px">
+    <h3>↩️ Vrátit kredit na poukaz</h3>
+    <div id="vratkaKreditObsah"></div>
+    <div class="modal-footer"><button class="btn btn-outline" onclick="closeModal('modalVratkaKredit')">Zavřít</button></div>
   </div>
 </div>
 
@@ -6931,14 +6940,64 @@ async function loadVratky() {
       return `<tr>
       <td><strong>#${v.id}</strong></td>
       <td>${new Date(v.vytvoreno).toLocaleDateString('cs-CZ')}</td>
-      <td>${v.prodej_id ? '#'+Number(v.prodej_id) : '—'}</td>
+      <td>${v.prodej_id ? '#'+Number(v.prodej_id) : v.objednavka_id ? 'obj. #'+Number(v.objednavka_id) : '—'}</td>
       <td>${(v.polozky||[]).map(x=>`${escH(x.nazev)} vel.${escH(x.velikost)} x${escH(x.pocet)}`).join(', ')}</td>
       <td><strong style="color:var(--brown)">${castka}</strong></td>
       <td>${jak}</td>
       <td>${escH(v.duvod)||'—'}</td>
       <td>${v.vraceno_na_sklad ? '✅' : '—'}</td>
-      <td>${vymena ? '' : `<button class="btn btn-outline btn-sm" title="Zákazník si místo peněz vzal jiné zboží – zapsat dodatečně jako výměnu" onclick="prevestNaVymenu(${Number(v.id)})">🔄 Byla to výměna</button>`}</td>
+      <td>${v.objednavka_id ? `<button class="btn btn-outline btn-sm" title="Vrátit kredit z poukazu / karty, kterým se objednávka platila u pultu" onclick="otevritKreditVratky(${Number(v.id)})">↩️ Kredit na poukaz</button> ` : ''}${vymena ? '' : `<button class="btn btn-outline btn-sm" title="Zákazník si místo peněz vzal jiné zboží – zapsat dodatečně jako výměnu" onclick="prevestNaVymenu(${Number(v.id)})">🔄 Byla to výměna</button>`}</td>
     </tr>`;}).join('')}</tbody></table>`;
+}
+
+// ═══ Vratka objednávky: vrácení kreditu na původní poukaz / kartu (POST /api/poukazy/:id/pripsat s vratka_id) ═══
+// Vratka a připsání jsou dvě samostatné atomické operace (každá jednou díky klíči); mezi nimi je vratka vidět
+// s tlačítkem „Kredit na poukaz“, dokud je co vracet.
+async function otevritKreditVratky(vratkaId) {
+  const obsah = document.getElementById('vratkaKreditObsah');
+  obsah.innerHTML = '<div class="info-box">Načítám…</div>';
+  openModal('modalVratkaKredit');
+  await nacistKreditVratky(vratkaId);
+}
+async function nacistKreditVratky(vratkaId, zprava) {
+  const obsah = document.getElementById('vratkaKreditObsah');
+  try {
+    const res = await adminFetch(API + '/poukazy/vratka/' + vratkaId + '/kredit');
+    const d = await res.json();
+    if (!res.ok) { obsah.innerHTML = `<div class="error-msg">${escH(d.chyba || 'Údaje nejdou načíst.')}</div>`; return; }
+    const zbyva = Number(d.vratka.zbyva_vratit) || 0; // server: hodnota zboží po slevách − peníze − už vrácený kredit
+    obsah.innerHTML = (zprava || '') + `<div style="font-size:0.82rem;color:var(--text-light);margin-bottom:8px">Vratka #${Number(d.vratka.id)} · hodnota zboží po slevách ${d.vratka.hodnota_zbozi == null ? 'nelze určit' : '<b>' + kcFmt(d.vratka.hodnota_zbozi) + '</b>'} · penězi vráceno ${kcFmt(d.vratka.vraceno_penize || 0)} · kreditem vráceno ${kcFmt(d.vratka.vraceno_kredit || 0)} · zbývá vratné <b style="color:var(--brown)">${kcFmt(zbyva)}</b></div>`
+      + (d.poukazy.length ? d.poukazy.map(p => {
+        const max = Math.min(p.lze_podporovano, zbyva), predvyplnit = max;
+        return `<div class="info-box" data-poukaz="${Number(p.id)}"><strong>${escH(p.kod)}</strong>${p.ean ? ' · EAN ' + escH(p.ean) : ''}
+          <div>Čerpáno <b>${kcFmt(p.cerpano)}</b> · už vráceno <b>${kcFmt(p.vraceno)}</b> · lze vrátit nejvýš <b style="color:var(--brown)">${kcFmt(max)}</b></div>
+          ${p.lze_podporovano < Math.min(p.lze, zbyva) ? `<div style="font-size:0.78rem;color:var(--text-light)">Dalších ${kcFmt(Math.min(p.lze, zbyva) - p.lze_podporovano)} (darovaný, historický nebo smíšený kredit) zatím nejde vrátit – čeká na právní rozhodnutí.</div>` : ''}
+          ${p.lze_podporovano > zbyva ? '<div style="font-size:0.78rem;color:var(--text-light)">' + (zbyva > 0 ? 'Nejvýš ' + kcFmt(zbyva) + ' – tolik zbývá z hodnoty vráceného zboží po slevách.' : 'Hodnota vráceného zboží po slevách je už celá vrácena.') + '</div>' : ''}
+          ${max > 0 ? `<div class="pos-dvojice" style="align-items:end;margin-top:8px"><div class="form-group" style="margin:0"><label>Vrátit na poukaz Kč (celé koruny)</label><input type="number" min="1" max="${max}" step="1" value="${predvyplnit || ''}" id="kreditCastka${Number(p.id)}"></div>
+          <button class="btn btn-primary btn-sm" id="kreditBtn${Number(p.id)}" onclick="vratitKreditNaPoukaz(${Number(d.vratka.id)}, ${Number(p.id)}, ${max})">↩️ Vrátit kredit</button></div>`
+            : '<div style="margin-top:6px"><strong>Na tomto poukazu už není co vracet.</strong></div>'}
+          <div id="kreditMsg${Number(p.id)}"></div></div>`;
+      }).join('') : '<div class="info-box">K této vratce se nečerpal žádný poukaz (nebo nejde o vratku objednávky).</div>');
+  } catch (e) { obsah.innerHTML = '<div class="error-msg">Spojení selhalo – údaje nejdou načíst.</div>'; }
+}
+async function vratitKreditNaPoukaz(vratkaId, poukazId, max) {
+  const btn = document.getElementById('kreditBtn' + poukazId), msg = document.getElementById('kreditMsg' + poukazId);
+  if (btn && btn.disabled) return; // už se odesílá – dvojí potvrzení
+  const castka = Number(document.getElementById('kreditCastka' + poukazId).value);
+  if (!Number.isInteger(castka) || castka <= 0 || castka > max) { msg.innerHTML = `<div class="error-msg">Zadejte celé koruny od 1 do ${kcFmt(max)}.</div>`; return; }
+  if (!confirm('Vrátit ' + kcFmt(castka) + ' na původní poukaz / kartu?\nKredit se připíše zpět a nejde ho znovu odebrat.')) return;
+  if (btn) btn.disabled = true;
+  try {
+    const { res, data } = await odeslatOperaci('pripsat-vratka-' + vratkaId + '-' + poukazId + '-' + castka, API + '/poukazy/' + poukazId + '/pripsat', { castka, vratka_id: vratkaId });
+    if (!res.ok) {
+      const text = res.status === 409 ? 'Vrácení nejde provést: ' + (data.chyba || 'konflikt') : (data.chyba || 'Kredit se nepodařilo vrátit.');
+      msg.innerHTML = `<div class="error-msg">${escH(text)}<br><small>Nic se nezapsalo – můžete to zkusit znovu.</small></div>`; if (btn) btn.disabled = false; return;
+    }
+    await nacistKreditVratky(vratkaId, `<div class="success-msg">✅ Vráceno ${kcFmt(castka)} na poukaz${data.opakovane ? ' (už bylo zapsáno dřív)' : ''}.</div>`);
+    if (typeof loadVratky === 'function') loadVratky();
+  } catch (e) {
+    msg.innerHTML = '<div class="error-msg">Spojení selhalo – klikněte znovu, kredit se nevrátí dvakrát.</div>'; if (btn) btn.disabled = false;
+  }
 }
 
 // Dodatečný převod: vratka + pozdější prodej byly ve skutečnosti jedna výměna.
@@ -8440,6 +8499,7 @@ function otevritNovaVratka() {
   document.getElementById('vratkaPolozky').innerHTML = '';
   document.getElementById('vratkaCastka').value = '';
   document.getElementById('vratkaZpusob').value = '';
+  document.getElementById('vratkaDopravne').value = '';
   document.getElementById('vratkaDuvod').value = '';
   document.getElementById('vratkaEan').value = '';
   document.getElementById('vratkaEanMsg').innerHTML = '';
@@ -8493,9 +8553,12 @@ async function ulozitVratku() {
   const vratitNaSklad = document.getElementById('vratkaNaSklad').checked;
 
   if (!polozky.length) { msg.innerHTML = '<div class="error-msg">Přidejte aspoň jednu vracenou položku.</div>'; return; }
-  if (!castka || castka <= 0) { msg.innerHTML = '<div class="error-msg">Zadejte částku k vrácení.</div>'; return; }
+  const objednavkaVratky = document.getElementById('modalNovaVratka').dataset.objednavkaId || null;
+  // u objednávky placené poukazem se peníze nevrací (0 Kč) – kredit se pak vrátí tlačítkem „Kredit na poukaz“ u vratky
+  const bezPenez = !!objednavkaVratky && castka === 0;
+  if (!bezPenez && (!castka || castka <= 0)) { msg.innerHTML = '<div class="error-msg">Zadejte částku k vrácení' + (objednavkaVratky ? ' (u objednávky zaplacené poukazem zadejte 0 – kredit pak vrátíte tlačítkem „Kredit na poukaz“)' : '') + '.</div>'; return; }
   const zpusobVraceni = document.getElementById('vratkaZpusob').value;
-  if (!zpusobVraceni) { msg.innerHTML = '<div class="error-msg">Vyberte, jak jste zákazníkovi peníze vrátili.</div>'; return; }
+  if (!bezPenez && !zpusobVraceni) { msg.innerHTML = '<div class="error-msg">Vyberte, jak jste zákazníkovi peníze vrátili.</div>'; return; }
 
   // Položky bez produkt_id (ručně zadané) se nedají vrátit na sklad automaticky
   const polozkyProSklad = polozky.filter(p => p.produkt_id);
@@ -8511,7 +8574,7 @@ async function ulozitVratku() {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({
         prodej_id: prodejId, objednavka_id: objednavkaId, polozky: polozkyProSklad.length ? polozkyProSklad : polozky,
-        castka, duvod, zpusob_vraceni: zpusobVraceni, vratit_na_sklad: vratitNaSklad && polozkyProSklad.length > 0,
+        castka, dopravne: parseFloat(document.getElementById('vratkaDopravne').value) || 0, duvod, zpusob_vraceni: zpusobVraceni || null, vratit_na_sklad: vratitNaSklad && polozkyProSklad.length > 0,
         klic: klicOperace('vratka')
       })
     });

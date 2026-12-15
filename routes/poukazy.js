@@ -13,6 +13,7 @@ const evidence = require('../lib/evidencePlateb');
 const eetUdalosti = require('../lib/eetUdalosti');
 const eetFronta = require('../lib/eetFronta');
 const kredit = require('../lib/kreditVklady');
+const vratkyStrop = require('../lib/vratkyStrop');
 const eetZamek = require('../lib/eetZamek');
 
 const POVOLENE_HODNOTY = [500, 1000, 1500];
@@ -765,6 +766,43 @@ router.post('/:id/vraceni', vyzadovatAdmina, async (req, res) => {
   }
 });
 
+// GET /api/poukazy/vratka/:vratkaId/kredit – co jde z objednávky vratky vrátit na poukaz (admin, detail vratky):
+// čerpáno u pultu / na webu, už vráceno, nejvýš vratné (jen zaplacený kredit – darovaný, historický a smíšený čeká na právní rozhodnutí)
+router.get('/vratka/:vratkaId/kredit', vyzadovatAdmina, async (req, res) => {
+  try {
+    const vr = (await pool.query('SELECT id, prodej_id, objednavka_id, castka, polozky FROM vratky WHERE id = $1', [Number(req.params.vratkaId)])).rows[0];
+    if (!vr) return res.status(404).json({ chyba: 'Vratka nenalezena.' });
+    const st = vr.objednavka_id && !vr.prodej_id ? await vratkyStrop.stavVratky(pool, vr.id) : null;
+    // hodnota po slevách z cen objednávky (ne z údajů klienta); zbyva_vratit = hodnota − peníze − už vrácený kredit
+    const vratka = { id: vr.id, objednavka_id: vr.objednavka_id, castka: Number(vr.castka), hodnota_zbozi: st ? st.hodnota : null,
+      vraceno_penize: st ? st.penize : null, vraceno_kredit: st ? st.kredit : null, zbyva_vratit: st ? Math.floor(st.zbyva) : 0 };
+    if (!st) return res.json({ vratka, poukazy: [] });
+    const radky = (await pool.query(`SELECT DISTINCT k.poukaz_id FROM kredit_pohyby k WHERE k.zdroj_typ = 'objednavka' AND k.zdroj_id = $1 AND k.typ = 'cerpani' ORDER BY k.poukaz_id`, [vr.objednavka_id])).rows;
+    const poukazy = [];
+    for (const { poukaz_id } of radky) {
+      const p = (await pool.query('SELECT id, kod, ean, hodnota, zustatek, stav FROM darkove_poukazy WHERE id = $1', [poukaz_id])).rows[0];
+      if (!p) continue;
+      const x = (await pool.query(`SELECT
+          (SELECT COALESCE(SUM(CASE k.typ WHEN 'cerpani' THEN k.castka ELSE -k.castka END), 0) FROM kredit_pohyby k
+            WHERE k.poukaz_id = $1 AND k.zdroj_typ = 'objednavka' AND k.zdroj_id = $2 AND k.typ IN ('cerpani', 'storno_cerpani')) AS cerpano,
+          (SELECT COALESCE(SUM(k.castka), 0) FROM kredit_pohyby k JOIN vratky r2 ON r2.id = k.zdroj_id
+            WHERE k.typ = 'pripsani' AND k.zdroj_typ = 'vratka' AND k.poukaz_id = $1 AND r2.objednavka_id = $2) AS vraceno`, [p.id, vr.objednavka_id])).rows[0];
+      const cerpano = evidence.kc(x.cerpano), vraceno = evidence.kc(x.vraceno);
+      const lze = Math.max(0, evidence.kc(cerpano - vraceno));
+      // podporované je jen vracení zaplaceného kreditu (části v pořadí, v jakém je server vrací)
+      let podporovano = 0, zbyva = lze;
+      for (const z of await kredit.vratitelneCasti(pool, p.id, vr.objednavka_id, 'objednavka')) {
+        if (zbyva <= 0 || kredit.zakladVkladu(z) !== 'zaplaceny') break;
+        const c2 = evidence.kc(Math.min(z.volno, zbyva)); podporovano = evidence.kc(podporovano + c2); zbyva = evidence.kc(zbyva - c2);
+      }
+      poukazy.push({ id: p.id, kod: p.kod, ean: p.ean, stav: p.stav, hodnota: Number(p.hodnota), zustatek: Number(p.zustatek), cerpano, vraceno, lze, lze_podporovano: Math.floor(podporovano) });
+    }
+    res.json({ vratka, poukazy });
+  } catch (err) {
+    res.status(500).json({ chyba: err.message });
+  }
+});
+
 // POST /api/poukazy/:id/pripsat – vrátit částku zpět na poukaz (odstoupení od smlouvy,
 // vrácení zboží zaplaceného poukazem). Zapíše se jako záporné uplatnění, ať v reportu
 // sedí "uplatněno". Víc, než je hodnota poukazu, připsat nejde (vrací se jen utracené).
@@ -792,6 +830,11 @@ router.post('/:id/pripsat', vyzadovatAdmina, async (req, res) => {
 });
 
 async function pripsat(client, id, castka, vratkaId) {
+    // Pořadí zámků jako při vzniku vratky a zrušení objednávky: nejdřív objednávka, potom poukaz (bez zablokování)
+    if (vratkaId) {
+      const zv = (await client.query('SELECT objednavka_id, prodej_id FROM vratky WHERE id = $1', [vratkaId])).rows[0];
+      if (zv && zv.objednavka_id && !zv.prodej_id) await client.query('SELECT 1 FROM objednavky WHERE id = $1 FOR UPDATE', [zv.objednavka_id]);
+    }
     const nalezeny = await client.query('SELECT * FROM darkove_poukazy WHERE id=$1 FOR UPDATE', [id]);
     if (!nalezeny.rows.length) throw new evidence.ChybaEvidence(404, 'Poukaz nenalezen.');
     const poukaz = nalezeny.rows[0];
@@ -800,18 +843,35 @@ async function pripsat(client, id, castka, vratkaId) {
     if (vratkaId) {
       // Na vratku nejde připsat víc, než bylo z poukazu na její účtenku čerpáno
       // (minus dřívější připsání k vratkám téže účtenky). Účtenky bez evidence se nehlídají.
-      const r = (await client.query(`
-        SELECT r.prodej_id,
-          (SELECT COALESCE(SUM(CASE k.typ WHEN 'cerpani' THEN k.castka ELSE -k.castka END), 0) FROM kredit_pohyby k
-            WHERE k.poukaz_id = $2 AND k.zdroj_typ = 'prodej' AND k.zdroj_id = r.prodej_id AND k.typ IN ('cerpani', 'storno_cerpani')) AS cerpano,
-          (SELECT COUNT(*) FROM kredit_pohyby k WHERE k.poukaz_id = $2 AND k.zdroj_typ = 'prodej' AND k.zdroj_id = r.prodej_id AND k.typ = 'cerpani') AS s_evidenci,
-          (SELECT COALESCE(SUM(k.castka), 0) FROM kredit_pohyby k JOIN vratky r2 ON r2.id = k.zdroj_id
-            WHERE k.typ = 'pripsani' AND k.zdroj_typ = 'vratka' AND k.poukaz_id = $2 AND r2.prodej_id = r.prodej_id) AS pripsano
-        FROM vratky r WHERE r.id = $1`, [vratkaId, poukaz.id])).rows[0];
-      if (!r) throw new evidence.ChybaEvidence(404, 'Vratka nenalezena.');
-      if (Number(r.s_evidenci) > 0) {
-        const lze = evidence.kc(Number(r.cerpano) - Number(r.pripsano));
-        if (castka > lze) throw new evidence.ChybaEvidence(400, `K této vratce jde na poukaz připsat nejvýš ${lze} Kč (tolik se z něj na účtenku čerpalo).`);
+      const vr = (await client.query('SELECT prodej_id, objednavka_id FROM vratky WHERE id = $1', [vratkaId])).rows[0];
+      if (!vr) throw new evidence.ChybaEvidence(404, 'Vratka nenalezena.');
+      const zt = vr.prodej_id ? 'prodej' : vr.objednavka_id ? 'objednavka' : null, zid = vr.prodej_id || vr.objednavka_id;
+      // Společný strop: peníze + kredit k vratce nejvýš hodnota vrácených položek po slevách
+      if (zt === 'objednavka') {
+        const st = await vratkyStrop.stavVratky(client, vratkaId);
+        if (!st) throw new evidence.ChybaEvidence(400, 'Hodnotu vrácených položek vratky nejde určit.');
+        if (castka > st.zbyva + 0.005) {
+          throw new evidence.ChybaEvidence(400, `K této vratce jde vrátit nejvýš ${Math.floor(st.zbyva)} Kč (hodnota vrácených položek po slevách ${st.hodnota} Kč, z toho už penězi ${st.penize} Kč a kreditem ${st.kredit} Kč).`);
+        }
+      }
+      if (zt) {
+        const r = (await client.query(`
+          SELECT
+            (SELECT COALESCE(SUM(CASE k.typ WHEN 'cerpani' THEN k.castka ELSE -k.castka END), 0) FROM kredit_pohyby k
+              WHERE k.poukaz_id = $1 AND k.zdroj_typ = $2 AND k.zdroj_id = $3 AND k.typ IN ('cerpani', 'storno_cerpani')) AS cerpano,
+            (SELECT COUNT(*) FROM kredit_pohyby k WHERE k.poukaz_id = $1 AND k.zdroj_typ = $2 AND k.zdroj_id = $3 AND k.typ = 'cerpani') AS s_evidenci,
+            (SELECT COUNT(*) FROM kredit_pohyby k WHERE k.zdroj_typ = $2 AND k.zdroj_id = $3 AND k.typ = 'cerpani') AS vsechna_evidence,
+            (SELECT COALESCE(SUM(k.castka), 0) FROM kredit_pohyby k JOIN vratky r2 ON r2.id = k.zdroj_id
+              WHERE k.typ = 'pripsani' AND k.zdroj_typ = 'vratka' AND k.poukaz_id = $1
+                AND CASE WHEN $2 = 'prodej' THEN r2.prodej_id ELSE r2.objednavka_id END = $3) AS pripsano`, [poukaz.id, zt, zid])).rows[0];
+        // objednávka s evidovaným čerpáním z JINÉHO poukazu: na tento poukaz nic připsat nejde
+        if (zt === 'objednavka' && Number(r.vsechna_evidence) > 0 && Number(r.s_evidenci) === 0) {
+          throw new evidence.ChybaEvidence(400, 'Na tuto objednávku se z tohoto poukazu nečerpalo – kredit jde vrátit jen na poukaz, který se použil.');
+        }
+        if (Number(r.s_evidenci) > 0) {
+          const lze = evidence.kc(Number(r.cerpano) - Number(r.pripsano));
+          if (castka > lze) throw new evidence.ChybaEvidence(400, `K této vratce jde na poukaz připsat nejvýš ${lze} Kč (tolik se z něj čerpalo a ještě nevrátilo).`);
+        }
       }
     }
     const novyZustatek = Number(poukaz.zustatek) + castka;

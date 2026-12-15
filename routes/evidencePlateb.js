@@ -278,7 +278,8 @@ async function kontrola(db, od) {
     }
   }
   for (const o of odbery) {
-    const prijato = await ev.prijatoNaObjednavku(db, o.id);
+    // hrubě uhrazeno = peníze + kredit u pultu PŘED vratkami: vrácení právem snižuje přijato, skutečnou nesrovnalost (nikdy neuhrazená objednávka) ale neskrývá
+    const prijato = await ev.hrubeUhrazenoObjednavky(db, o.id);
     if (prijato < kc(o.celkem)) rozdily.push({ doklad: `objednávka ${o.cislo || '#' + o.id}`, co: 'osobní odběr zaplacený bez platby', doklad_castka: kc(o.celkem), evidence: prijato });
   }
   return { od: zacatek, v_rozsahu: { prodeje: prodeje.length, vratky: vratky.length, poukazy: poukazy.length, objednavky: odbery.length },

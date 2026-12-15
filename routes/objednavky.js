@@ -1242,15 +1242,6 @@ router.patch('/:id/stav', vyzadovatAdmina, async (req, res) => {
         await client.query('ROLLBACK');
         return res.status(409).json({ chyba: `Na objednávce je přijato ${prijatoNaZrusenou} Kč. Před zrušením zapište vrácení peněz.` });
       }
-      // Čerpání poukazu u pultu (osobní odběr) se vrátí na poukaz přesně jednou; je-li evidované v EET, zrušení nejde
-      if (await evidence.kreditUPultu(client, req.params.id) > 0) {
-        if (await evidence.maUdalostEet(client, 'objednavka', Number(req.params.id))) {
-          await client.query('ROLLBACK');
-          return res.status(409).json({ chyba: 'Čerpání poukazu u pultu je evidované v EET – objednávku nejde zrušit. Použijte vratku.' });
-        }
-        await objednavkaPoukaz.vratitCerpaniUPultu(client, Number(req.params.id), `zruseni-objednavky:${req.params.id}`);
-      }
-
       // Pokud už na tuto objednávku existuje SKUTEČNĚ PROVEDENÁ vratka (tabulka
       // vratky - založená z prodejny/admin, ne pouhá zákaznická žádost v
       // vratky_zadosti), automatické zrušení zakázat. Jinak by se sklad, který
@@ -1260,6 +1251,15 @@ router.patch('/:id/stav', vyzadovatAdmina, async (req, res) => {
       if (existujiciVratka.rows.length > 0) {
         await client.query('ROLLBACK');
         return res.status(409).json({ chyba: 'Objednávku s již provedenou vratkou nelze automaticky zrušit.' });
+      }
+
+      // Čerpání poukazu u pultu (osobní odběr) se vrátí na poukaz přesně jednou (až po kontrole vratek výše – s vratkou zrušení nejde, kredit se nevrátí podruhé); je-li evidované v EET, zrušení nejde
+      if (await evidence.kreditUPultu(client, req.params.id) > 0) {
+        if (await evidence.maUdalostEet(client, 'objednavka', Number(req.params.id))) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ chyba: 'Čerpání poukazu u pultu je evidované v EET – objednávku nejde zrušit. Použijte vratku.' });
+        }
+        await objednavkaPoukaz.vratitCerpaniUPultu(client, Number(req.params.id), `zruseni-objednavky:${req.params.id}`);
       }
 
       // Vrátit sklad přesně podle toho, co se při vytvoření objednávky skutečně

@@ -9,6 +9,7 @@ const prodejPokladna = require('../lib/prodejPokladna');
 const evidence = require('../lib/evidencePlateb');
 const eetZamek = require('../lib/eetZamek');
 const eetUdalosti = require('../lib/eetUdalosti');
+const vratkyStrop = require('../lib/vratkyStrop');
 const eetFronta = require('../lib/eetFronta');
 
 // Jak byly peníze z vratky vráceny (hotově se odečítá z hotovosti v uzávěrce)
@@ -58,6 +59,7 @@ async function initTabulky() {
       -- hodnota vráceného zboží u výměny, vymena_prodej_id = nový nákup výměny.
       ALTER TABLE vratky ADD COLUMN IF NOT EXISTS zpusob_vraceni TEXT;
       ALTER TABLE vratky ADD COLUMN IF NOT EXISTS hodnota_zbozi NUMERIC;
+      ALTER TABLE vratky ADD COLUMN IF NOT EXISTS dopravne NUMERIC NOT NULL DEFAULT 0;
       ALTER TABLE vratky ADD COLUMN IF NOT EXISTS vymena_prodej_id INTEGER REFERENCES prodejna_prodeje(id) ON DELETE RESTRICT;
       CREATE UNIQUE INDEX IF NOT EXISTS vratky_vymena_prodej_uq ON vratky (vymena_prodej_id) WHERE vymena_prodej_id IS NOT NULL;
       -- Opravy dokladů (např. dodatečný převod vratky + prodeje na výměnu):
@@ -368,6 +370,12 @@ async function overitVracenePolozky(client, { prodej_id, objednavka_id, polozky 
 router.post('/vratky', async (req, res) => {
   const { prodej_id, objednavka_id, polozky, castka, duvod, vratit_na_sklad } = req.body;
   const zpusobVraceni = req.body.zpusob_vraceni || null;
+  // Část `castka`, která je vrácené dopravné (oprávněné vrácení dopravy, ne hodnota zboží)
+  const dopravne = req.body.dopravne == null || req.body.dopravne === '' ? 0 : Number(req.body.dopravne);
+  if (!Number.isFinite(dopravne) || dopravne < 0) return res.status(400).json({ chyba: 'Neplatná částka dopravného.' });
+  if (dopravne > 0 && (!objednavka_id || prodej_id || !['hotovost', 'karta', 'qr', 'prevod'].includes(zpusobVraceni) || dopravne > Number(castka) + 0.005)) {
+    return res.status(400).json({ chyba: 'Dopravné jde vrátit jen u objednávky, penězi a nejvýš do částky vratky.' });
+  }
   const od = new Date();
   if (!Array.isArray(polozky) || !polozky.length) {
     return res.status(400).json({ chyba: 'Chybí vracené položky.' });
@@ -395,7 +403,7 @@ router.post('/vratky', async (req, res) => {
   try {
     await client.query('BEGIN');
     // Opakované odeslání se stejným klíčem (výpadek, dvojklik) vrátí uloženou vratku
-    const { vysledek, opakovane } = await evidence.jednou(client, 'vratka', req.body.klic, { prodej_id, objednavka_id, polozky, castka, zpusobVraceni, vratit_na_sklad }, async () => {
+    const { vysledek, opakovane } = await evidence.jednou(client, 'vratka', req.body.klic, { prodej_id, objednavka_id, polozky, castka, zpusobVraceni, vratit_na_sklad, dopravne }, async () => {
 
     // Admin frontend není autorita - když je vratka navázaná na konkrétní
     // prodej/objednávku, ověřit položky proti tomu, co v ní skutečně bylo,
@@ -414,9 +422,25 @@ router.post('/vratky', async (req, res) => {
       }
     }
 
+    // Dopravné: nejvýš zaplacená doprava objednávky minus dopravné vrácené dřívějšími vratkami (nejde vrátit dvakrát)
+    if (dopravne > 0) {
+      const o = (await client.query('SELECT doprava_cena FROM objednavky WHERE id = $1', [objednavka_id])).rows[0];
+      const uz = Number((await client.query('SELECT COALESCE(SUM(dopravne), 0) AS s FROM vratky WHERE objednavka_id = $1', [objednavka_id])).rows[0].s);
+      const zbyva = o && o.doprava_cena != null ? vratkyStrop.kc(Number(o.doprava_cena) - uz) : 0;
+      if (dopravne > zbyva + 0.005) throw new evidence.ChybaEvidence(400, `Dopravné jde vrátit nejvýš ${Math.max(0, zbyva)} Kč (zaplacená doprava minus už vrácené dopravné).`);
+    }
+
+    // Společný strop (lib/vratkyStrop.js): u objednávky s kreditem poukazu nejvýš hodnota vrácených položek po slevách
+    if (objednavka_id && !prodej_id && Number(castka) > 0 && ['hotovost', 'karta', 'qr', 'prevod'].includes(zpusobVraceni) && await vratkyStrop.maKreditniEvidenci(client, objednavka_id)) {
+      const hodnota = await vratkyStrop.hodnotaPolozek(client, objednavka_id, polozky);
+      if (hodnota == null || Number(castka) - dopravne > hodnota + 0.005) {
+        throw new evidence.ChybaEvidence(400, `Hodnota vracených položek po slevách je ${hodnota == null ? 'neznámá' : hodnota + ' Kč'} – peníze a kredit k vratce dohromady nesmí být vyšší.`);
+      }
+    }
+
     const vratka = await client.query(
-      'INSERT INTO vratky (prodej_id, objednavka_id, polozky, castka, duvod, vraceno_na_sklad, zpusob_vraceni) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-      [prodej_id || null, objednavka_id || null, JSON.stringify(polozky), castka, duvod || null, vratit_na_sklad !== false, zpusobVraceni]
+      'INSERT INTO vratky (prodej_id, objednavka_id, polozky, castka, duvod, vraceno_na_sklad, zpusob_vraceni, dopravne) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+      [prodej_id || null, objednavka_id || null, JSON.stringify(polozky), castka, duvod || null, vratit_na_sklad !== false, zpusobVraceni, dopravne]
     );
     await zapsatVraceniPenez(client, vratka.rows[0], { prodejId: prodej_id, objednavkaId: objednavka_id });
     await eetUdalosti.zaznamenat(client, { zdroj_typ: 'vratka', zdroj_id: vratka.rows[0].id, klic: 'vratka' });
@@ -479,8 +503,13 @@ async function lzeVratitPenez(client, { prodejId, objednavkaId }) {
   if (objednavkaId) {
     const s = (await client.query(`SELECT (SELECT COUNT(*) FROM platby WHERE zdroj_typ = 'objednavka' AND zdroj_id = $1 AND typ = 'prijem')
       + (SELECT COUNT(*) FROM platby_prirazeni pr WHERE objednavka_id = $1 AND NOT EXISTS (SELECT 1 FROM platby_prirazeni_storna st WHERE st.prirazeni_id = pr.id)) AS n`, [objednavkaId])).rows[0];
-    if (Number(s.n) === 0) return null;
-    return evidence.prijatoNaObjednavku(client, objednavkaId);
+    if (Number(s.n) === 0) {
+      // objednávka uhrazená jen kreditem poukazu u pultu: penězi se nevrací nic (kredit jde zpět na poukaz)
+      if (await evidence.kreditUPultu(client, objednavkaId) > 0) return 0;
+      return null;
+    }
+    // strop = skutečně přijaté peníze po odečtení dřívějších vratek, bez kreditu poukazu
+    return evidence.prijatoPenezi(client, objednavkaId);
   }
   return null;
 }
