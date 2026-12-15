@@ -188,13 +188,13 @@ test('PostgreSQL kontext platby: migrace 2×, historie NULL, výslovný × odvoz
     assert.equal(ov.statusCode, 200, JSON.stringify(ov.body));
     assert.equal((await q("SELECT kontaktni FROM platby WHERE klic = 'objednavka-vraceni:obj-vraceni-kontakt'"))[0].kontaktni, false);
 
-    // Čerpání poukazu při osobním odběru: okolnosti nevyřešené (ne na dálku, ne osobní), událost nevzniká
+    // Čerpání poukazu při osobním odběru: uplatnění na webu = bez osobního kontaktu, i při osobním odběru; událost nevzniká
     const pk = (await vydat('vydani-poukazu-4', { platba: 'hotovost' })).body;
     const objPk = await zavolat(objednavky, 'post', '/', { body: { jmeno: 'Jana Nováková', email: 'jana@example.invalid', telefon: '777 123 456', ulice: 'Hlavní 1', mesto: 'Hulín', psc: '768 24',
       doprava: 'osobni_odber', platba: 'na_prodejne', polozky: [{ produkt_id: 1, velikost: 24, pocet: 1 }], poukaz_kod: pk.kod } });
     assert.equal(objPk.statusCode, 200, JSON.stringify(objPk.body));
     const cerp = (await q("SELECT kontaktni, eet_pravidlo FROM kredit_pohyby WHERE typ = 'cerpani' AND zdroj_typ = 'objednavka' ORDER BY id DESC LIMIT 1"))[0];
-    assert.deepEqual(cerp, { kontaktni: null, eet_pravidlo: 'nevyreseno' });
+    assert.deepEqual(cerp, { kontaktni: false, eet_pravidlo: 'neeviduje' });
     // EET zůstává vypnuté: žádná událost
     assert.equal((await q('SELECT COUNT(*)::int n FROM eet_udalosti'))[0].n, 0);
   } finally {

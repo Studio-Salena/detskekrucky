@@ -185,9 +185,36 @@ staré klienty); právní výklad musí potvrdit účetní, než se EET zapne.
   způsobu vrácení. Vrácení převodem za evidovanou platbu u pultu je proto záporná tržba (dřív
   se neevidovalo). Právně NEOVĚŘENO: zda se vrácení evidované tržby eviduje vždy stejně bez ohledu
   na způsob vrácení. Opakování nic nezdvojí (klíč platby, řádek události nejvýš jednou).
-- **Osobní odběr s poukazem:** čerpání poukazu při objednávce na osobní odběr má okolnosti
-  NEVYŘEŠENÉ (`kontaktni` NULL, `eet_pravidlo = nevyreseno`), ne „na dálku“. Událost EET nevzniká
-  (stejně jako dřív); doložit, zda a kdy se takové čerpání eviduje, je otevřené rozhodnutí.
+- **Osobní odběr s poukazem:** původně nevyřešené, v etapě 3B vyřešeno – viz oddíl 7.
 - **Stripe (online karta):** `routes/platby.js` zatím nezapisuje do evidence plateb ani do EET.
   Podmínka budoucí aktivace (`STRIPE_ENABLED`): nejdřív zapisovat platbu s výslovným kontextem
   „na dálku“ a ověřit výklad; do té doby Stripe nezapínat.
+
+## 7. Etapa 3B – nabití a čerpání samostatně, vratky (2026-12)
+
+Podklad: FS, Popis položek datové zprávy v1.0 (5. 10. 2026; SHA-256 v `docs/eet-krok3.md`), **str. 4–16** (obsah zprávy, kap. 12–14)
+a **str. 25–27** (kap. 4 Storno a oprava). EET zůstává vypnuté.
+
+| Situace | Zpráva | Podklad |
+|---|---|---|
+| Nabití poukazu / karty u pultu | `celk_trzba` = `urceno_cerp_zuct` | str. 13 př. 1 |
+| Nabití na dálku (převod, karta online) | neeviduje se | str. 12–13 (jen kontaktní platba) |
+| Čerpání ZAPLACENÉHO kreditu u pultu – i když byl poukaz koupen na dálku | `celk_trzba` = `cerp_zuct` | str. 12–14: nabití a čerpání se posuzují každé zvlášť, čerpání jen „kontaktním způsobem“ |
+| Kombinace kredit + peníze u pultu | jedna zpráva, `celk` = peníze + čerpání, `cerp` = čerpání | str. 10 př. 2, str. 13 př. 1 |
+| Uplatnění poukazu při objednání na webu, i s osobním odběrem | neeviduje se (`kontaktni = false`, `neeviduje`) | str. 12–14; kredit se odečte na webu bez osobního kontaktu. Doplatek zaplacený na prodejně je samostatná kontaktní tržba (str. 10 př. 1) |
+| Vratka zboží placeného kreditem zpět na kartu | záporné `celk` i `cerp` | str. 14 př. 3 |
+| Vratka PENĚZ za zboží placené i kreditem (peněžní část) | záporné `celk`, bez `cerp` a `urceno` | str. 15 „Upozornění“ |
+| Vrácení peněz za nepoužité nabití | záporné `celk` i `urceno` | str. 25 (storno evidované tržby) |
+| Vratka převodem za evidovanou platbu u pultu | záporné `celk` – DOBROVOLNÁ evidence | str. 25 (nezpochybňováno), str. 27 př. 5; zachováno z etapy 3A |
+| Vratka platby, která nebyla evidovaná | neeviduje se | str. 25, str. 27 př. 4 |
+
+- Poukaz za peníze na nespecifikované zboží je platba v omezené síti (nabití + čerpání). Poukaz na konkrétní zboží nebo službu (str. 15 př. 4) se
+  nabíjí a čerpá jen jako prodej poukazu bez položek čerpání – naše poukazy tak nejsou, proto pravidla výše.
+- Vratka neukládá vazbu na původní zprávu (str. 25: storno nemá UUID ani údaje původní zprávy); `dat_trzby` = okamžik vrácení, jednotka a pokladna
+  podle toho, kde k vrácení došlo (str. 26–27). `dat_trzby` se určí při vzniku události a opakované odeslání ho nemění; každý pokus má nové UUID
+  a `prvni_zaslani = false` (str. 5), POK potvrzuje jen produkční odpověď (`-ff` = Playground, str. 16).
+- Nepoužité položky se neposílají (str. 4): `urceno_cerp_zuct` a `cerp_zuct` jen nenulové, ověřeno v `test/eet-3b-postgres.test.js`.
+- Peníze za poukaz nad peníze z dokladu nejdou vrátit (VOP: poukaz nelze směnit za hotovost), proto „vratka peněz místo kreditu“ vzniká jen u peněžní části.
+
+**Beze změny a stále NEOVĚŘENO:** staré (historické, nedoložené) a darované kredity (`nevyreseno` / neeviduje se), smíšené vratky
+(nabitý + darovaný + vrácený kredit v jednom čerpání), alternativní dvojice zpráv str. 14–15 (storno + nové nabití) – nepoužívá se.

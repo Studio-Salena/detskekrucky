@@ -503,9 +503,10 @@ router.post('/', async (req, res) => {
         [poukaz_id, sleva, objednavka_id]
       );
       if (sleva > 0) {
-        // čerpání po vkladech (zůstatek poukazu před odečtem = poukazRadek)
+        // čerpání po vkladech (zůstatek poukazu před odečtem = poukazRadek); poukaz se uplatňuje při objednání
+        // na webu = bez osobního kontaktu, i když si zákazník zboží pak vyzvedne osobně (metodika FS, kap. 13–14)
         await kredit.cerpat(client, { poukaz: poukazRadek, castka: sleva, klic: `objednavka:${objednavka_id}:cerpani`,
-          zdroj_typ: 'objednavka', zdroj_id: objednavka_id, kontaktni: doprava === 'osobni_odber' ? null : false });
+          zdroj_typ: 'objednavka', zdroj_id: objednavka_id, kontaktni: false });
       }
     }
 
