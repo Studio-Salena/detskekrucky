@@ -321,7 +321,7 @@ router.post('/', vyzadovatAdmina, async (req, res) => {
     await client.query('BEGIN');
     // Stejný klíč (dvojklik, opakování po výpadku) = jeden poukaz
     const { vysledek, opakovane } = await evidence.jednou(client, 'poukaz-vydani', req.body.klic,
-      { hodnota: hodnotaCislo, druh, platba: platba || null, karta: kartaEan, zakoupeno_kde: zakoupeno_kde || null, kupujici_email: kupujici_email || null, ...(zadostId ? { zadost_id: zadostId } : {}) }, async () => {
+      { hodnota: hodnotaCislo, druh, platba: platba || null, karta: kartaEan, zakoupeno_kde: zakoupeno_kde || null, kupujici_email: kupujici_email || null, ...(zadostId ? { zadost_id: zadostId } : {}), ...(req.body.kontakt ? { kontakt: req.body.kontakt } : {}) }, async () => {
 
     // Zámek řádku žádosti: souběžné vydání k téže žádosti počká a pak uvidí vazbu
     if (zadostId) {
@@ -379,9 +379,9 @@ router.post('/', vyzadovatAdmina, async (req, res) => {
     // Evidence: peníze za poukaz (s částí určenou k čerpání) a kredit s původem
     let platbaZaPoukaz = null;
     if (prodej) {
-      const naDalku = platba === 'prevod';
+      const { kontaktni, kontakt_zdroj } = evidence.urcitKontakt({ zpusob: platba, kontakt: req.body.kontakt, odvozeno: platba !== 'prevod' });
       platbaZaPoukaz = await evidence.zapsatPlatbu(client, { klic: `poukaz:${poukaz.id}:prijem`, typ: 'prijem', castka: hodnotaCislo, zpusob: platba,
-        okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: prodej.id,
+        okolnosti: kontaktni ? 'prodejna' : 'eshop', kontaktni, kontakt_zdroj, prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: prodej.id,
         urceno_k_cerpani: hodnotaCislo });
     }
     // Kredit (vklad) vzniká jen u zaplaceného nebo darovaného poukazu; čekající ho dostane až s platbou

@@ -41,7 +41,7 @@ test('PostgreSQL kontext platby: migrace 2×, historie NULL, výslovný × odvoz
       CREATE TABLE nastaveni (klic TEXT PRIMARY KEY, hodnota JSONB);
     `);
     const mocky = { '../db/pool': pool, './emaily': new Proxy({}, { get: () => async () => {} }) };
-    nacistRouterSMocky('../routes/prodejna.js', mocky); assert.equal(await vsePripraveno(20000), true);
+    const prodejna = nacistRouterSMocky('../routes/prodejna.js', mocky); assert.equal(await vsePripraveno(20000), true);
     const poukazy = nacistRouterSMocky('../routes/poukazy.js', mocky); assert.equal(await vsePripraveno(20000), true);
     const objednavky = nacistRouterSMocky('../routes/objednavky.js', mocky); assert.equal(await vsePripraveno(20000), true);
     nacistRouterSMocky('../routes/promo.js', mocky); assert.equal(await vsePripraveno(20000), true);
@@ -125,6 +125,34 @@ test('PostgreSQL kontext platby: migrace 2×, historie NULL, výslovný × odvoz
     z = await zadost('zadost-kontakt-3');
     assert.equal((await uhrada(z, 'p-qr-stary', { zpusob: 'qr' })).statusCode, 200);
     assert.deepEqual((await q("SELECT kontaktni, kontakt_zdroj FROM platby WHERE klic = $1", ['poukaz:' + z.poukaz_id + ':platba']))[0], { kontaktni: true, kontakt_zdroj: 'odvozeno' });
+    // Pokladna: výchozí = osobní kontakt (odvozeno), výslovný údaj ho přebije, hotovost na dálku nejde
+    await q("INSERT INTO produkty (nazev, znacka, cena) VALUES ('Bota', 'Z', 500)");
+    await q("INSERT INTO sklad (produkt_id, velikost, pocet_kusu) VALUES (1, '24', 50)");
+    const prodat = body => zavolat(prodejna, 'post', '/', { body: { potvrdit_duplicitu: true, polozky: [{ produkt_id: 1, nazev: 'Bota', velikost: '24', pocet: 1, cena: 500 }], ...body } });
+    const prodejRadek = async klic => (await q('SELECT kontaktni, okolnosti, kontakt_zdroj FROM platby WHERE klic = $1', ['prodej:' + klic + ':prijem']))[0];
+    { const r = await prodat({ klic: 'pos-karta-stary', platba: 'karta' }); assert.equal(r.statusCode, 200, JSON.stringify(r.body)); }
+    assert.deepEqual(await prodejRadek('pos-karta-stary'), { kontaktni: true, okolnosti: 'prodejna', kontakt_zdroj: 'odvozeno' });
+    assert.equal((await prodat({ klic: 'pos-qr-osobni', platba: 'qr', kontakt: 'osobni' })).statusCode, 200);
+    assert.deepEqual(await prodejRadek('pos-qr-osobni'), { kontaktni: true, okolnosti: 'prodejna', kontakt_zdroj: 'zadano' });
+    assert.equal((await prodat({ klic: 'pos-qr-dalka', platba: 'qr', kontakt: 'dalka' })).statusCode, 200);
+    assert.deepEqual(await prodejRadek('pos-qr-dalka'), { kontaktni: false, okolnosti: 'eshop', kontakt_zdroj: 'zadano' });
+    { const r = await prodat({ klic: 'pos-hotovost-1', platba: 'hotovost' }); assert.equal(r.statusCode, 200, JSON.stringify(r.body)); }
+    assert.deepEqual(await prodejRadek('pos-hotovost-1'), { kontaktni: true, okolnosti: 'prodejna', kontakt_zdroj: 'odvozeno' });
+    const pred = (await q('SELECT COUNT(*)::int n FROM prodejna_prodeje'))[0].n;
+    assert.equal((await prodat({ klic: 'pos-hot-dalka', platba: 'hotovost', kontakt: 'dalka' })).statusCode, 400);
+    assert.equal((await prodat({ klic: 'pos-spatne', platba: 'karta', kontakt: 'x' })).statusCode, 400);
+    assert.equal((await q('SELECT COUNT(*)::int n FROM prodejna_prodeje'))[0].n, pred);
+    assert.equal((await prodat({ klic: 'pos-qr-dalka', platba: 'qr', kontakt: 'dalka' })).body.opakovane, true);
+    assert.equal((await prodat({ klic: 'pos-qr-dalka', platba: 'qr', kontakt: 'osobni' })).statusCode, 409);
+
+    // Vydání poukazu u pultu: výslovný kontakt přebije odvození z platby
+    const vydat = async (klic, telo) => zavolat(poukazy, 'post', '/', { body: { klic, hodnota: 500, zakoupeno_kde: 'prodejna', ...telo } });
+    const vydaniRadek = async () => (await q("SELECT kontaktni, okolnosti, kontakt_zdroj FROM platby WHERE klic LIKE 'poukaz:%:prijem' ORDER BY id DESC LIMIT 1"))[0];
+    assert.equal((await vydat('vydani-poukazu-1', { platba: 'qr', kontakt: 'dalka' })).statusCode, 200);
+    assert.deepEqual(await vydaniRadek(), { kontaktni: false, okolnosti: 'eshop', kontakt_zdroj: 'zadano' });
+    assert.equal((await vydat('vydani-poukazu-2', { platba: 'prevod' })).statusCode, 200);
+    assert.deepEqual(await vydaniRadek(), { kontaktni: false, okolnosti: 'eshop', kontakt_zdroj: 'odvozeno' });
+    assert.equal((await vydat('vydani-poukazu-3', { platba: 'hotovost', kontakt: 'dalka' })).statusCode, 400);
     // EET zůstává vypnuté: žádná událost
     assert.equal((await q('SELECT COUNT(*)::int n FROM eet_udalosti'))[0].n, 0);
   } finally {
