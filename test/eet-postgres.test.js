@@ -130,6 +130,13 @@ test('PostgreSQL EET: události, částky, neměnnost a fronta odesílání', { 
     const vr1 = await jedna('vratka', res.body.id);
     assert.deepEqual(castky(vr1), ['ceka', -400, null, null]);
     assert.equal(vr1.typ, 'oprava');
+    // A6b vratka PŘEVODEM za evidovanou platbu kartou u pultu dědí kontakt z původní platby: záporná tržba, jednou
+    const kartou = (await prodat({ klic: 'eet-karta-vr-1', platba: 'karta', polozky: [polozka(2, 500)] })).body;
+    res = await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'eet-vratka-prevod-1', prodej_id: kartou.id, polozky: [vratit(2)], castka: 500, zpusob_vraceni: 'prevod' } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual((await udalostiDokladu('vratka', res.body.id)).map(u => [u.typ, ...castky(u)]), [['oprava', 'ceka', -500, null, null]]);
+    res = await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'eet-vratka-prevod-1', prodej_id: kartou.id, polozky: [vratit(2)], castka: 500, zpusob_vraceni: 'prevod' } });
+    assert.equal((await udalostiDokladu('vratka', res.body.id)).length, 1, 'opakování nezdvojí událost');
     // A7 vrácení zboží placeného poukazem zpět na poukaz = storno čerpání (záporné celk i cerp)
     res = await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'eet-vratka-2', prodej_id: cerpani.id, polozky: [vratit(2)], castka: 0 } });
     const vr2 = res.body;

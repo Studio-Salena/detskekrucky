@@ -130,7 +130,7 @@ test('PostgreSQL evidence plateb: pokladna, poukazy, osobní odběr, dobírka, o
     assert.equal(Number(obj.celkem), 700);
     assert.equal(await kusu(1), skladPred - 1);
     assert.deepEqual(await q("SELECT typ, castka::int, kontaktni, eet_pravidlo FROM kredit_pohyby WHERE zdroj_typ = 'objednavka' AND zdroj_id = $1", [objId]),
-      [{ typ: 'cerpani', castka: 500, kontaktni: false, eet_pravidlo: 'neeviduje' }], 'poukaz čerpaný online');
+      [{ typ: 'cerpani', castka: 500, kontaktni: null, eet_pravidlo: 'nevyreseno' }], 'poukaz čerpaný online při osobním odběru: okolnosti nevyřešené, událost nevzniká');
     // bez platby nejde označit jako zaplacenou ani vyzvednutou
     for (const stav of ['zaplacena', 'dorucena']) {
       res = await zavolat(objednavky, 'patch', '/:id/stav', { params: { id: String(objId) }, body: { stav } });

@@ -494,8 +494,9 @@ async function zapsatVraceniPenez(client, vratka, { prodejId, objednavkaId }) {
     ? (await client.query("SELECT id FROM platby WHERE zdroj_typ = 'prodej' AND zdroj_id = $1 AND typ = 'prijem' ORDER BY id LIMIT 1", [prodejId])).rows[0]
     : objednavkaId ? (await client.query("SELECT id FROM platby WHERE zdroj_typ = 'objednavka' AND zdroj_id = $1 AND typ = 'prijem' ORDER BY id LIMIT 1", [objednavkaId])).rows[0] : null;
   const naDalku = vratka.zpusob_vraceni === 'prevod';
+  const dedi = await evidence.kontextVraceni(client, puvodni && puvodni.id);
   return evidence.zapsatPlatbu(client, { klic: `vratka:${vratka.id}:vraceni`, typ: 'vraceni', castka, zpusob: vratka.zpusob_vraceni,
-    okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, prijato_at: vratka.vytvoreno, zdroj_typ: 'vratka', zdroj_id: vratka.id,
+    okolnosti: dedi ? dedi.okolnosti : naDalku ? 'eshop' : 'prodejna', kontaktni: dedi ? dedi.kontaktni : !naDalku, prijato_at: vratka.vytvoreno, zdroj_typ: 'vratka', zdroj_id: vratka.id,
     vraci_id: puvodni ? puvodni.id : null });
 }
 
@@ -517,7 +518,7 @@ router.post('/vymeny', async (req, res) => {
   try {
     await client.query('BEGIN');
     const { vysledek, opakovane } = await evidence.jednou(client, 'vymena', b.klic,
-      { prodejId, vracene: b.vracene, nove: b.nove, zapocet: b.zapocet, platba: b.platba, hotovost_prijato: b.hotovost_prijato || null }, async () => {
+      { prodejId, vracene: b.vracene, nove: b.nove, zapocet: b.zapocet, platba: b.platba, hotovost_prijato: b.hotovost_prijato || null, ...(b.kontakt ? { kontakt: b.kontakt } : {}) }, async () => {
     // původní účtenka: zamknout a ověřit, že vrácené kusy na ní byly a ještě nebyly vrácené
     const chybaVracenych = await overitVracenePolozky(client, { prodej_id: prodejId, polozky: b.vracene });
     if (chybaVracenych) throw new evidence.ChybaEvidence(chybaVracenych.status, chybaVracenych.chyba);
@@ -570,9 +571,9 @@ router.post('/vymeny', async (req, res) => {
 
     // Evidence plateb: jen skutečné peníze - doplatek, nebo vrácený rozdíl (zápočet není platba)
     if (v.doplatek > 0) {
-      const naDalku = b.platba === 'prevod';
+      const { kontaktni, kontakt_zdroj } = evidence.urcitKontakt({ zpusob: b.platba, kontakt: b.kontakt, odvozeno: b.platba !== 'prevod' });
       await evidence.zapsatPlatbu(client, { klic: `prodej:vymena-${prodej.id}:prijem`, typ: 'prijem', castka: v.doplatek, zpusob: b.platba,
-        okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: prodej.id });
+        okolnosti: kontaktni ? 'prodejna' : 'eshop', kontaktni, kontakt_zdroj, prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: prodej.id });
     }
     await zapsatVraceniPenez(client, vratka, { prodejId });
     // jedna operace = jedna zpráva: doplatek (+) nebo vrácený rozdíl (−), zápočet se neeviduje
@@ -614,8 +615,9 @@ async function opravitEvidenciPrevodu(client, { prodej, vratka, novyProdej, nova
   }
   if (vraceni.length && Number(novaVratka.castka) > 0 && ['hotovost', 'karta', 'qr', 'prevod'].includes(novaVratka.zpusob_vraceni)) {
     const naDalku = novaVratka.zpusob_vraceni === 'prevod';
+    const dedi = await evidence.kontextVraceni(client, vraceni[0].vraci_id);
     await evidence.zapsatPlatbu(client, { klic: klic + ':vraceni', typ: 'vraceni', castka: novaVratka.castka, zpusob: novaVratka.zpusob_vraceni,
-      okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, prijato_at: vratka.vytvoreno, zdroj_typ: 'vratka', zdroj_id: vratka.id, poznamka });
+      okolnosti: dedi ? dedi.okolnosti : naDalku ? 'eshop' : 'prodejna', kontaktni: dedi ? dedi.kontaktni : !naDalku, prijato_at: vratka.vytvoreno, zdroj_typ: 'vratka', zdroj_id: vratka.id, poznamka });
   }
 }
 

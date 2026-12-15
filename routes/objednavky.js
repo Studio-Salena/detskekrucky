@@ -505,7 +505,7 @@ router.post('/', async (req, res) => {
       if (sleva > 0) {
         // čerpání po vkladech (zůstatek poukazu před odečtem = poukazRadek)
         await kredit.cerpat(client, { poukaz: poukazRadek, castka: sleva, klic: `objednavka:${objednavka_id}:cerpani`,
-          zdroj_typ: 'objednavka', zdroj_id: objednavka_id, kontaktni: false });
+          zdroj_typ: 'objednavka', zdroj_id: objednavka_id, kontaktni: doprava === 'osobni_odber' ? null : false });
       }
     }
 
@@ -1131,8 +1131,9 @@ router.post('/:id/platby/vraceni', vyzadovatAdmina, (req, res) => { const od = n
     if (!(castka > 0) || castka > vlastni) throw new evidence.ChybaEvidence(400, `Vrátit jde nejvýš ${vlastni} Kč přijatých na této objednávce.`);
     const puvodni = (await client.query("SELECT id FROM platby WHERE zdroj_typ = 'objednavka' AND zdroj_id = $1 AND typ = 'prijem' ORDER BY id LIMIT 1", [id])).rows[0];
     const naDalku = b.zpusob === 'prevod';
+    const dedi = await evidence.kontextVraceni(client, puvodni && puvodni.id);
     const zapis = await evidence.zapsatPlatbu(client, { klic: 'objednavka-vraceni:' + b.klic, typ: 'vraceni', castka, zpusob: b.zpusob,
-      okolnosti: naDalku ? 'eshop' : (o.doprava === 'osobni_odber' ? 'osobni_odber' : 'prodejna'), kontaktni: !naDalku,
+      okolnosti: dedi ? dedi.okolnosti : naDalku ? 'eshop' : (o.doprava === 'osobni_odber' ? 'osobni_odber' : 'prodejna'), kontaktni: dedi ? dedi.kontaktni : !naDalku,
       zdroj_typ: 'objednavka', zdroj_id: id, vraci_id: puvodni ? puvodni.id : null, poznamka: b.duvod ? String(b.duvod).slice(0, 300) : null });
     await evidence.srovnatStavObjednavky(client, id);
     await eetUdalosti.zaznamenat(client, { zdroj_typ: 'objednavka', zdroj_id: id, klic: 'vraceni-' + b.klic });

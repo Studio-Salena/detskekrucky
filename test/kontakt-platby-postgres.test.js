@@ -153,6 +153,48 @@ test('PostgreSQL kontext platby: migrace 2×, historie NULL, výslovný × odvoz
     assert.equal((await vydat('vydani-poukazu-2', { platba: 'prevod' })).statusCode, 200);
     assert.deepEqual(await vydaniRadek(), { kontaktni: false, okolnosti: 'eshop', kontakt_zdroj: 'odvozeno' });
     assert.equal((await vydat('vydani-poukazu-3', { platba: 'hotovost', kontakt: 'dalka' })).statusCode, 400);
+    // Výměna: doplatek 200 Kč má vlastní okolnosti, hotovost na dálku nejde
+    const vymena = async (klic, prodejKlic, telo) => {
+      const prodej = (await q('SELECT id FROM prodejna_prodeje WHERE klic = $1', [prodejKlic]))[0];
+      return zavolat(prodejna, 'post', '/vymeny', { body: { klic, prodej_id: prodej.id, vracene: [{ produkt_id: 1, nazev: 'Bota', velikost: '24', pocet: 1, cena: 500 }],
+        nove: [{ produkt_id: 1, nazev: 'Bota', velikost: '24', pocet: 1, cena: 700 }], zapocet: 500, ...telo } });
+    };
+    const vymenaRadek = async prodejId => (await q('SELECT kontaktni, okolnosti, kontakt_zdroj, castka::int c FROM platby WHERE klic = $1', ['prodej:vymena-' + prodejId + ':prijem']))[0];
+    let vy = await vymena('vymena-kontakt-1', 'pos-karta-stary', { platba: 'qr', kontakt: 'dalka' });
+    assert.equal(vy.statusCode, 200, JSON.stringify(vy.body));
+    assert.deepEqual(await vymenaRadek(vy.body.prodej.id), { kontaktni: false, okolnosti: 'eshop', kontakt_zdroj: 'zadano', c: 200 });
+    vy = await vymena('vymena-kontakt-2', 'pos-qr-osobni', { platba: 'karta' });
+    assert.deepEqual(await vymenaRadek(vy.body.prodej.id), { kontaktni: true, okolnosti: 'prodejna', kontakt_zdroj: 'odvozeno', c: 200 });
+    vy = await vymena('vymena-kontakt-3', 'pos-hotovost-1', { platba: 'hotovost', kontakt: 'dalka' });
+    assert.equal(vy.statusCode, 400);
+
+    // Vratky dědí okolnosti z původní platby (ne ze způsobu vrácení); opakování nic nezdvojí
+    const vratka = (klic, prodejKlic, telo) => q('SELECT id FROM prodejna_prodeje WHERE klic = $1', [prodejKlic]).then(r => zavolat(prodejna, 'post', '/vratky', { body: { klic, prodej_id: r[0].id,
+      polozky: [{ produkt_id: 1, velikost: '24', pocet: 1 }], castka: 500, ...telo } }));
+    const vratkaRadek = async id => (await q('SELECT kontaktni, okolnosti, vraci_id FROM platby WHERE klic = $1', ['vratka:' + id + ':vraceni']))[0];
+    assert.equal((await prodat({ klic: 'pos-karta-vratka', platba: 'karta', kontakt: 'osobni' })).statusCode, 200);
+    let vr = await vratka('vratka-kontakt-1', 'pos-karta-vratka', { zpusob_vraceni: 'prevod' });
+    assert.equal(vr.statusCode, 200, JSON.stringify(vr.body));
+    const vr1 = await vratkaRadek(vr.body.id);
+    assert.equal(vr1.kontaktni, true); assert.equal(vr1.okolnosti, 'prodejna'); assert.ok(vr1.vraci_id);
+    vr = await vratka('vratka-kontakt-2', 'pos-qr-dalka', { zpusob_vraceni: 'hotovost' });
+    assert.equal((await vratkaRadek(vr.body.id)).kontaktni, false);
+    const opak = await vratka('vratka-kontakt-1', 'pos-karta-vratka', { zpusob_vraceni: 'prevod' });
+    assert.equal(opak.body.id, vr1 && (await q("SELECT zdroj_id FROM platby WHERE klic LIKE 'vratka:%:vraceni' AND vraci_id = $1", [vr1.vraci_id]))[0].zdroj_id);
+    assert.equal((await q('SELECT COUNT(*)::int n FROM platby WHERE vraci_id = $1', [vr1.vraci_id]))[0].n, 1);
+    // Platba objednávky přijatá na dálku a vrácená hotově zůstává na dálku
+    const objDalka = (await q("SELECT zdroj_id FROM platby WHERE klic = 'objednavka-platba:o-qr-dalka'"))[0].zdroj_id;
+    let ov = await zavolat(objednavky, 'post', '/:id/platby/vraceni', { params: { id: String(objDalka) }, body: { klic: 'obj-vraceni-kontakt', zpusob: 'hotovost', castka: 800 } });
+    assert.equal(ov.statusCode, 200, JSON.stringify(ov.body));
+    assert.equal((await q("SELECT kontaktni FROM platby WHERE klic = 'objednavka-vraceni:obj-vraceni-kontakt'"))[0].kontaktni, false);
+
+    // Čerpání poukazu při osobním odběru: okolnosti nevyřešené (ne na dálku, ne osobní), událost nevzniká
+    const pk = (await vydat('vydani-poukazu-4', { platba: 'hotovost' })).body;
+    const objPk = await zavolat(objednavky, 'post', '/', { body: { jmeno: 'Jana Nováková', email: 'jana@example.invalid', telefon: '777 123 456', ulice: 'Hlavní 1', mesto: 'Hulín', psc: '768 24',
+      doprava: 'osobni_odber', platba: 'na_prodejne', polozky: [{ produkt_id: 1, velikost: 24, pocet: 1 }], poukaz_kod: pk.kod } });
+    assert.equal(objPk.statusCode, 200, JSON.stringify(objPk.body));
+    const cerp = (await q("SELECT kontaktni, eet_pravidlo FROM kredit_pohyby WHERE typ = 'cerpani' AND zdroj_typ = 'objednavka' ORDER BY id DESC LIMIT 1"))[0];
+    assert.deepEqual(cerp, { kontaktni: null, eet_pravidlo: 'nevyreseno' });
     // EET zůstává vypnuté: žádná událost
     assert.equal((await q('SELECT COUNT(*)::int n FROM eet_udalosti'))[0].n, 0);
   } finally {

@@ -1965,6 +1965,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <option value="prevod">🏦 Převodem</option>
       </select>
     </div>
+    <div class="form-group" id="vymenaKontaktPole" hidden><label for="vymenaKontakt">Okolnosti platby</label><select id="vymenaKontakt"><option value="osobni" selected>Osobní kontakt (u pultu)</option><option value="dalka">Na dálku (bez osobního kontaktu)</option></select></div>
     <div class="form-group" id="vymenaPrijatoSkupina" hidden><label for="vymenaPrijato">Přijato hotově (nepovinné, pro výpočet vrácení)</label><input type="number" id="vymenaPrijato" min="0" step="1"></div>
     <div class="form-group"><label for="vymenaDuvod">Důvod</label><input type="text" id="vymenaDuvod" placeholder="např. jiná velikost"></div>
     <div class="modal-footer">
@@ -8447,6 +8448,7 @@ function otevritVymenu() {
   vymenaPuvodni = null;
   ['vymenaUctenka','vymenaEan','vymenaZapocet','vymenaPrijato','vymenaDuvod'].forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('vymenaPlatba').value = '';
+  document.getElementById('vymenaKontakt').value = 'osobni';
   ['vymenaMsg','vymenaVracene','vymenaNove','vymenaEanMsg'].forEach(id => { document.getElementById(id).innerHTML = ''; });
   prepocitatVymenu();
   openModal('modalVymena');
@@ -8551,6 +8553,7 @@ function prepocitatVymenu() {
   skupina.hidden = rozdil === 0;
   document.getElementById('vymenaPlatbaPopis').textContent = rozdil > 0 ? 'Jak zákazník doplácí' : 'Jak jsme rozdíl vrátili';
   document.getElementById('vymenaPrijatoSkupina').hidden = !(rozdil > 0 && document.getElementById('vymenaPlatba').value === 'hotovost');
+  document.getElementById('vymenaKontaktPole').hidden = !(rozdil > 0 && ['karta', 'qr', 'prevod'].includes(document.getElementById('vymenaPlatba').value));
 }
 
 async function ulozitVymenu() {
@@ -8570,6 +8573,7 @@ async function ulozitVymenu() {
   try {
     const res = await adminFetch(API+'/prodejna/vymeny', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
       prodej_id: vymenaPuvodni.prodej.id, vracene, nove, zapocet, platba: platba || null,
+      ...(document.getElementById('vymenaKontaktPole').hidden ? {} : { kontakt: document.getElementById('vymenaKontakt').value }),
       hotovost_prijato: Number(document.getElementById('vymenaPrijato').value) || null,
       duvod: document.getElementById('vymenaDuvod').value.trim() || null,
       klic: klicOperace('vymena')

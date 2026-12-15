@@ -175,3 +175,19 @@ Celková tržba se nemění, posune se jen `urceno_cerp_zuct`.
 - **Platby zapsané mimo prodejnu:** kontaktní platba se smí zapisovat jen tam, kde skutečně
   proběhla (evidenční jednotka = provozovna). Je potřeba ověřit, že admin mimo prodejnu
   kontaktní platby nezapisuje.
+
+## 6. Okolnosti platby a vratky (etapy 1–3A, 2026-12) – právně NEOVĚŘENO
+
+Technická změna (sloupec `platby.kontakt_zdroj`, výslovný `kontakt` od klienta, odvozená hodnota pro
+staré klienty); právní výklad musí potvrdit účetní, než se EET zapne.
+
+- **Vratky:** vratka peněz dědí okolnosti (kontaktní / na dálku) z původní platby (`vraci_id`), ne ze
+  způsobu vrácení. Vrácení převodem za evidovanou platbu u pultu je proto záporná tržba (dřív
+  se neevidovalo). Právně NEOVĚŘENO: zda se vrácení evidované tržby eviduje vždy stejně bez ohledu
+  na způsob vrácení. Opakování nic nezdvojí (klíč platby, řádek události nejvýš jednou).
+- **Osobní odběr s poukazem:** čerpání poukazu při objednávce na osobní odběr má okolnosti
+  NEVYŘEŠENÉ (`kontaktni` NULL, `eet_pravidlo = nevyreseno`), ne „na dálku“. Událost EET nevzniká
+  (stejně jako dřív); doložit, zda a kdy se takové čerpání eviduje, je otevřené rozhodnutí.
+- **Stripe (online karta):** `routes/platby.js` zatím nezapisuje do evidence plateb ani do EET.
+  Podmínka budoucí aktivace (`STRIPE_ENABLED`): nejdřív zapisovat platbu s výslovným kontextem
+  „na dálku“ a ověřit výklad; do té doby Stripe nezapínat.
