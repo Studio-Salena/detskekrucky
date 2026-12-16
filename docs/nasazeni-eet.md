@@ -157,6 +157,20 @@ neukáže, když konfigurace neprošla (chyba je vidět v adminu) nebo neběží
 4. První kontrola dohledu dorazí e-mailem jen při problému. Funkčnost příjmu lze ověřit dočasně
    krátkým `EET_DOHLED_CERT_DNI` (např. 400 dní – certifikát pak „brzy končí“) a pak vrátit.
 
+### Bezpečná zkouška doručení upozornění (bez EET, bez tržeb, bez produkčních dat)
+Ověří jen doručení přes Resend oběma adresám z `EET_DOHLED_EMAIL` – obchází `Dohled`/`eet_dohled`
+i `eet_udalosti`, takže se nic neaktivuje, nezapisuje ani nemění:
+1. Jednorázově, LOKÁLNĚ (ne na Renderu, ne v repozitáři) spustit skript, který zavolá přímo
+   `routes/emaily.js` → `odeslat_dohled_eet({ prijemci, predmet, text })` se skutečnými dvěma
+   adresami a textem zřetelně označeným jako zkouška (např. „[ZKOUŠKA] Dohled EET – ověření
+   doručení, žádná skutečná událost“).
+2. `RESEND_API_KEY` dočasně jen v proměnné prostředí dané relace (z Render dashboardu, nikam
+   neukládat, do žádného logu, nikdy do gitu); skript samotný se nikam necommituje.
+3. Skript nenačítá `db/pool`, `lib/eetKonfigurace` ani `lib/eetUdalosti` – žádné připojení
+   k databázi, žádný dotaz, `EET_PROSTREDI` zůstává nenastavené.
+4. Po běhu jen ověřit, že obě schránky zprávu dostaly (odesílatel, předmět, formátování), a
+   `RESEND_API_KEY` z prostředí relace odstranit.
+
 ### Vypnutí / návrat po zapnutí B
 - **Zákonná povinnost evidovat trvá.** Vypnutí je jen nouzové řešení, ne návrat do stavu před EET.
 - **Dočasné vypnutí:** odebrat `EET_PROSTREDI`. Nové události nevznikají. Už vzniklé neodeslané
