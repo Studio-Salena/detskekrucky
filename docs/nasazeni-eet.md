@@ -171,6 +171,19 @@ i `eet_udalosti`, takže se nic neaktivuje, nezapisuje ani nemění:
 4. Po běhu jen ověřit, že obě schránky zprávu dostaly (odesílatel, předmět, formátování), a
    `RESEND_API_KEY` z prostředí relace odstranit.
 
+**Přesný příkaz** (spustit v kořeni repozitáře, lokálně, `RESEND_API_KEY` dosadit jen na tento
+jeden běh; `prijemce1`/`prijemce2` nahradit skutečnými adresami majitelky):
+```bash
+RESEND_API_KEY=... node -e "
+require('./routes/emaily').odeslat_dohled_eet({
+  prijemci: ['prijemce1@detskekrucky.cz', 'prijemce2@detskekrucky.cz'],
+  predmet: '[ZKOUŠKA] Dohled EET – ověření doručení',
+  text: 'Jednorázová zkouška doručení upozornění dohledu EET. Nejde o skutečnou událost, EET se nezapnulo, žádná data se neměnila.'
+}).then(() => console.log('odesláno')).catch(e => { console.error(e.message); process.exit(1); });
+"
+```
+Nic jiného se nenačítá (žádné `db/pool`), takže příkaz nepotřebuje `DATABASE_URL` ani běžící server.
+
 ### Vypnutí / návrat po zapnutí B
 - **Zákonná povinnost evidovat trvá.** Vypnutí je jen nouzové řešení, ne návrat do stavu před EET.
 - **Dočasné vypnutí:** odebrat `EET_PROSTREDI`. Nové události nevznikají. Už vzniklé neodeslané
