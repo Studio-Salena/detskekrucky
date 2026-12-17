@@ -585,6 +585,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'trzby')"><span class="nav-text">Tržby</span></button>
           <button type="button" class="nav-item" onclick="showPage('prodejna',this,'prehledy')"><span class="nav-text">Prodeje</span></button>
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'odprodej')"><span class="nav-text">Odprodej</span></button>
+          <button type="button" class="nav-item" onclick="showPage('reporty',this,'ceny')"><span class="nav-text">Srovnání cen</span></button>
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'cesta')"><span class="nav-text">Cesta k objednávce</span></button>
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'poukazy')"><span class="nav-text">Poukazy</span></button>
           <button type="button" class="nav-item" onclick="showPage('reporty',this,'navstevnost')"><span class="nav-text">Návštěvnost</span></button>
@@ -1021,6 +1022,7 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <button type="button" role="tab" data-cil="trzby" onclick="prepnoutPohled('reporty','trzby')">Tržby</button>
         <button type="button" role="tab" onclick="showPage('prodejna',null,'prehledy')">Prodeje</button>
         <button type="button" role="tab" data-cil="odprodej" onclick="prepnoutPohled('reporty','odprodej')">Odprodej</button>
+        <button type="button" role="tab" data-cil="ceny" onclick="prepnoutPohled('reporty','ceny')">Srovnání cen</button>
         <button type="button" role="tab" data-cil="cesta" onclick="prepnoutPohled('reporty','cesta')">Cesta k objednávce</button>
         <button type="button" role="tab" data-cil="poukazy" onclick="prepnoutPohled('reporty','poukazy')">Poukazy</button>
         <button type="button" role="tab" data-cil="navstevnost" onclick="prepnoutPohled('reporty','navstevnost')">Návštěvnost</button>
@@ -1081,6 +1083,14 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <div class="table-wrap">
           <div class="table-header"><h3>👑 Nejprodávanější velikosti podle kategorií</h3></div>
           <div id="odpTopKategorie"><div class="loading">Načítám...</div></div>
+        </div>
+      </div>
+
+      <div data-pohled="ceny">
+        <p class="report-pozn">Srovnání naší ceny s cenou u konkurence – zadává se ručně u modelu (Sortiment → ✏️ Upravit). Marže počítá z nákupní ceny, která se nikde na e-shopu nezobrazuje.</p>
+        <div class="table-wrap">
+          <div class="table-header"><h3>🏷️ Srovnání cen s konkurencí</h3></div>
+          <div id="cenySrovnaniTabulka"><div class="loading">Načítám...</div></div>
         </div>
       </div>
 
@@ -2150,6 +2160,11 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
       <input type="text" id="umProc2" maxlength="120" placeholder="Např. široká špička">
       <input type="text" id="umProc3" maxlength="120" placeholder="Např. snadné obouvání">
     </div>
+    <div class="form-group"><label>Nákupní cena (Kč, jen interní – na e-shopu se nikdy nezobrazuje)</label>
+      <input type="number" id="umNakupniCena" min="0" step="0.01"></div>
+    <div class="form-group"><label>Cena u konkurence (Kč, nepovinné, pro report srovnání cen)</label>
+      <input type="number" id="umCenaKonkurence" min="0" step="0.01">
+      <input type="text" id="umCenaKonkurenceEshop" maxlength="100" placeholder="Název e-shopu konkurence" style="margin-top:6px"></div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modalUpravitModel')">Zrušit</button>
       <button class="btn btn-primary" onclick="ulozitUpravuModelu()">💾 Uložit</button>
@@ -9100,6 +9115,7 @@ async function loadReporty() {
   loadNavstevnost();
   loadOdprodej();
   loadCesta();
+  loadCenySrovnani();
   try {
     const [obj, prodejna, celySklad, poukazyPouziti, poukazy] = await Promise.all([
       adminFetch(API+'/objednavky').then(r=>r.json()).catch(()=>[]),
@@ -9181,6 +9197,36 @@ async function loadReporty() {
         ${radkyP.map(k => `<tr><td>${nazevMesice(k)}</td><td style="text-align:right">${pm[k].vydanoPocet}</td><td style="text-align:right">${kc(pm[k].vydano)}</td><td style="text-align:right">${kc(pm[k].uplatneno)}</td></tr>`).join('')}
         </tbody></table>`;
   } catch(e) { console.error(e); }
+}
+
+// SROVNÁNÍ CEN (Reporty -> Srovnání cen) - cena konkurence a nákupní cena se zadávají
+// ručně u modelu (✏️ Upravit v Sortimentu), nic se odjinud nestahuje. Nákupní cena a marže
+// jsou jen tady v adminu, na e-shopu se nikdy nezobrazují (routes/katalog.js je neposílá).
+async function loadCenySrovnani() {
+  const box = document.getElementById('cenySrovnaniTabulka');
+  try {
+    const r = await adminFetch(API + '/modely');
+    const modely = pole(await r.json());
+    const sVyplnenou = modely.filter(m => m.cena_konkurence != null || m.nakupni_cena != null);
+    if (!sVyplnenou.length) { box.innerHTML = '<div class="empty">Zatím nemáte u žádného modelu vyplněnou nákupní cenu ani cenu konkurence.</div>'; return; }
+    const radek = m => {
+      const nase = Number(m.cena_od ?? 0);
+      const rozdilProc = m.cena_konkurence != null && nase ? Math.round((nase - Number(m.cena_konkurence)) / Number(m.cena_konkurence) * 100) : null;
+      const marzeProc = m.nakupni_cena != null && nase ? Math.round((nase - Number(m.nakupni_cena)) / nase * 100) : null;
+      return `<tr>
+        <td>${escH(`${m.znacka || ''} ${m.nazev}`.trim())}</td>
+        <td>${m.cena_od != null ? kc(m.cena_od) + (m.cena_do > m.cena_od ? '–' + kc(m.cena_do) : '') : '—'}</td>
+        <td>${m.nakupni_cena != null ? kc(m.nakupni_cena) : '—'}</td>
+        <td>${marzeProc != null ? marzeProc + ' %' : '—'}</td>
+        <td>${m.cena_konkurence != null ? kc(m.cena_konkurence) : '—'}${m.cena_konkurence_eshop ? ' <small>(' + escH(m.cena_konkurence_eshop) + ')</small>' : ''}</td>
+        <td${rozdilProc > 0 ? ' class="stat-red"' : rozdilProc < 0 ? ' style="color:var(--zelena,#1a7f37)"' : ''}>${rozdilProc != null ? (rozdilProc > 0 ? '+' : '') + rozdilProc + ' %' : '—'}</td>
+      </tr>`;
+    };
+    sVyplnenou.sort((a, b) => (b.cena_od - (b.cena_konkurence ?? b.cena_od)) - (a.cena_od - (a.cena_konkurence ?? a.cena_od)));
+    box.innerHTML = `<table><thead><tr><th>Model</th><th>Naše cena</th><th>Nákupní cena</th><th>Marže</th><th>Cena konkurence</th><th>Rozdíl</th></tr></thead><tbody>${sVyplnenou.map(radek).join('')}</tbody></table>`;
+  } catch (e) {
+    box.innerHTML = `<div class="error-msg">Srovnání cen se nepodařilo načíst: ${escH(e.message)}</div>`;
+  }
 }
 
 // ODPRODEJ (Reporty -> Odprodej, server routes/reporty.js + lib/reportOdprodeje.js)
@@ -10394,6 +10440,9 @@ function otevritUpravuModelu(id) {
   document.getElementById('umNazev').value = m.nazev || '';
   const proc = m.proc_jsme_vybrali || [];
   [1, 2, 3].forEach(i => { document.getElementById('umProc' + i).value = proc[i - 1] || ''; });
+  document.getElementById('umNakupniCena').value = m.nakupni_cena ?? '';
+  document.getElementById('umCenaKonkurence').value = m.cena_konkurence ?? '';
+  document.getElementById('umCenaKonkurenceEshop').value = m.cena_konkurence_eshop || '';
   openModal('modalUpravitModel');
 }
 
@@ -10403,7 +10452,10 @@ async function ulozitUpravuModelu() {
   const telo = {
     znacka: document.getElementById('umZnacka').value,
     nazev: document.getElementById('umNazev').value,
-    proc_jsme_vybrali: [1, 2, 3].map(i => document.getElementById('umProc' + i).value)
+    proc_jsme_vybrali: [1, 2, 3].map(i => document.getElementById('umProc' + i).value),
+    nakupni_cena: document.getElementById('umNakupniCena').value || null,
+    cena_konkurence: document.getElementById('umCenaKonkurence').value || null,
+    cena_konkurence_eshop: document.getElementById('umCenaKonkurenceEshop').value || null
   };
   if (!telo.nazev.trim()) { msg.innerHTML = '<div class="error-msg">Vyplňte název.</div>'; return; }
   try {

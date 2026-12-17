@@ -68,6 +68,24 @@ test('validace odmítne neznámé hodnoty, špatné typy a příliš mnoho bodů
   }
 });
 
+test('nákupní cena a cena konkurence: platné hodnoty, null maže, záporné/moc velké/divné odmítne', () => {
+  const ok = overitUpravuModelu({ nakupni_cena: 199.5, cena_konkurence: '350', cena_konkurence_eshop: ' Botas.cz ' });
+  assert.equal(ok.chyba, undefined);
+  assert.equal(ok.hodnoty.nakupni_cena, '199.50');
+  assert.equal(ok.hodnoty.cena_konkurence, '350.00');
+  assert.equal(ok.hodnoty.cena_konkurence_eshop, 'Botas.cz');
+
+  const vymazano = overitUpravuModelu({ nakupni_cena: null, cena_konkurence: '', cena_konkurence_eshop: null });
+  assert.equal(vymazano.chyba, undefined);
+  assert.equal(vymazano.hodnoty.nakupni_cena, null);
+  assert.equal(vymazano.hodnoty.cena_konkurence, null);
+  assert.equal(vymazano.hodnoty.cena_konkurence_eshop, null);
+
+  for (const telo of [{ nakupni_cena: -1 }, { cena_konkurence: 'drahé' }, { nakupni_cena: 1000000 }, { cena_konkurence_eshop: 'x'.repeat(101) }]) {
+    assert.ok(overitUpravuModelu(telo).chyba, `mělo selhat: ${JSON.stringify(telo)}`);
+  }
+});
+
 test('vyplněno: povinné jsou barefoot, šířka, zapínání, membrána a materiál; doplňky se nepočítají', () => {
   const plny = { kategorie: 'celorocky', barefoot: false, sirka: ['normalni'], zapinani: ['tkanicky'], membrana: false, material: 'textil' };
   assert.equal(jeVyplneno(plny), true);

@@ -181,7 +181,8 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-const SLOUPCE = ['znacka', 'nazev', 'kategorie', 'barefoot', 'sirka', 'nart', 'dominantni_palec', 'zapinani', 'membrana', 'material', 'opatek', 'pohlavi', 'proc_jsme_vybrali'];
+const SLOUPCE = ['znacka', 'nazev', 'kategorie', 'barefoot', 'sirka', 'nart', 'dominantni_palec', 'zapinani', 'membrana', 'material', 'opatek', 'pohlavi', 'proc_jsme_vybrali',
+  'nakupni_cena', 'cena_konkurence', 'cena_konkurence_eshop'];
 
 // Úprava modelu. Kategorie, značka a název se propíšou do všech jeho
 // produktů (velikostí) - e-shop i sklad je tak uvidí stejně.
