@@ -5,6 +5,16 @@ dnes čte jedinou `EET_ID_PROVOZ`/`EET_ID_POKL` pro celou aplikaci – `lib/eetU
 použije stejně pro prodejnu i e-shop. Mapování níže vychází z toho, **kde a jak byla tržba
 skutečně přijata**, ne jen z toho, že zdroj je `objednavka` vs `prodej`.
 
+**Upřesnění (klíčové pravidlo):** objednávka založená v e-shopu, ale uhrazená až na pokladně
+(osobní odběr + platba na prodejně), patří pod jednotku **prodejny** (113341) – rozhoduje
+výhradně **místo skutečného přijetí platby**, nikdy původ/vznik objednávky. `zdroj_typ`
+zůstává `objednavka`, mění se jen to, podle čeho se volí jednotka (viz tabulka níže, řádek 2).
+
+Tento návrh **neřeší a nemění, zda platba vůbec podléhá evidenci EET** – žádné stávající
+pravidlo pro to (`eet_pravidlo`, „darovaný kredit = nevyřešeno“, „e-shop a platba na dálku se
+neevidují“, zákaz kontaktní platby mimo prodejnu apod., `docs/eet-rozhodnuti.md`) se netýká.
+Mapuje se jen **jednotka u událostí, které se evidují beze změny už dnes**.
+
 ## Klíčové zjištění: signál už z větší části existuje
 
 `evidence.zapsatPlatbu` dnes u každé platby ukládá `kontaktni` (true = peníze přijaty osobně
