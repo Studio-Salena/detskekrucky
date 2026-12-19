@@ -115,3 +115,26 @@ test('certifikát s „Bag Attributes“ (výstup openssl pkcs12) se do zprávy 
   assert.match(k.certPem, /^-----BEGIN CERTIFICATE-----\n/);
   assert.doesNotMatch(k.certPem, /Bag Attributes|localKeyID|subject=/);
 });
+
+test('dvě jednotky (docs/eet-dve-jednotky-navrh.md): bez EET_ID_PROVOZ_ESHOP je e-shop stejná jednotka jako prodejna', () => {
+  const k = nacist(produkce, TED);
+  assert.deepEqual(k.jednotkaProdejna, { idProvoz: '11', idPokl: 'POKL-1' });
+  assert.deepEqual(k.jednotkaEshop, k.jednotkaProdejna, 'zpětná kompatibilita: jedna jednotka pro vše, dokud se nezadá eshop varianta');
+  const p = popis(k);
+  assert.equal(p.id_provoz_eshop, '11');
+  assert.equal(p.id_pokl_eshop, 'POKL-1');
+});
+
+test('dvě jednotky: s EET_ID_PROVOZ_ESHOP + EET_ID_POKL_ESHOP má e-shop vlastní jednotku, prodejna beze změny', () => {
+  const k = nacist({ ...produkce, EET_ID_PROVOZ_ESHOP: '712161', EET_ID_POKL_ESHOP: 'ESHOP-1' }, TED);
+  assert.deepEqual(k.jednotkaProdejna, { idProvoz: '11', idPokl: 'POKL-1' });
+  assert.deepEqual(k.jednotkaEshop, { idProvoz: '712161', idPokl: 'ESHOP-1' });
+  assert.equal(popis(k).id_provoz_eshop, '712161');
+});
+
+test('dvě jednotky: EET_ID_PROVOZ_ESHOP a EET_ID_POKL_ESHOP se musí zadat společně a projít stejným formátem', () => {
+  assert.throws(() => nacist({ ...produkce, EET_ID_PROVOZ_ESHOP: '712161' }, TED), /se zadávají společně/);
+  assert.throws(() => nacist({ ...produkce, EET_ID_POKL_ESHOP: 'ESHOP-1' }, TED), /se zadávají společně/);
+  assert.throws(() => nacist({ ...produkce, EET_ID_PROVOZ_ESHOP: 'abc', EET_ID_POKL_ESHOP: 'ESHOP-1' }, TED), /EET_ID_PROVOZ_ESHOP/);
+  assert.throws(() => nacist({ ...produkce, EET_ID_PROVOZ_ESHOP: '712161', EET_ID_POKL_ESHOP: '' }, TED), /se zadávají společně/);
+});

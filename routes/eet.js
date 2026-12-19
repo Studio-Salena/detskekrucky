@@ -27,8 +27,10 @@ router.get('/stav', async (req, res) => {
     const nepokryte = konfig ? await udalosti.nepokryteRadky(pool, konfig.prostredi) : [];
     // neodeslané události jiného prostředí / identity: touto konfigurací se NIKDY neodešlou
     const jine = konfig ? (await pool.query(`SELECT prostredi, eic, id_provoz, id_pokl, COUNT(*)::int AS n FROM eet_udalosti
-        WHERE stav IN ('ceka', 'chyba', 'rozhodnuti') AND (prostredi IS DISTINCT FROM $1 OR eic IS DISTINCT FROM $2 OR id_provoz IS DISTINCT FROM $3 OR id_pokl IS DISTINCT FROM $4)
-        GROUP BY 1, 2, 3, 4 ORDER BY 1`, [konfig.prostredi, konfig.eic, konfig.idProvoz, konfig.idPokl])).rows : [];
+        WHERE stav IN ('ceka', 'chyba', 'rozhodnuti') AND (prostredi IS DISTINCT FROM $1 OR eic IS DISTINCT FROM $2
+          OR NOT ((id_provoz = $3 AND id_pokl = $4) OR (id_provoz = $5 AND id_pokl = $6)))
+        GROUP BY 1, 2, 3, 4 ORDER BY 1`, [konfig.prostredi, konfig.eic, konfig.jednotkaProdejna.idProvoz, konfig.jednotkaProdejna.idPokl,
+        konfig.jednotkaEshop.idProvoz, konfig.jednotkaEshop.idPokl])).rows : [];
     const provoz = (await pool.query('SELECT prostredi, zapnuto_od FROM eet_provoz ORDER BY prostredi')).rows;
     const f = fronta.hlavniFronta();
     // připraveno k zapnutí v adminu: konfigurace platí, ale počátek evidence ještě nikdo nezapsal
