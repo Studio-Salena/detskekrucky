@@ -130,3 +130,77 @@ test('PostgreSQL EET: dvě jednotky (prodejna/e-shop) podle skutečného přijet
     await admin.end();
   }
 });
+
+// Storno/vratka musí zdědit jednotku PŮVODNÍ události (přes eet_udalosti_radky), ne ji
+// počítat znovu z kontaktni + AKTUÁLNÍ konfigurace – jinak by se oprava rozešla s tím, co
+// opravuje, pokud se mezitím změní konfigurace (jiná pokladna, nová e-shop jednotka apod.).
+test('PostgreSQL EET: storno/vratka drží jednotku původní události i po změně aktuální konfigurace', { skip: preskocit, timeout: 60000 }, async () => {
+  const { Client, Pool } = require('pg');
+  const admin = new Client({ connectionString: URL_DB });
+  await admin.connect();
+  const schema = 'eetj2_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new Pool({ connectionString: URL_DB, options: `-c search_path=${schema}`, max: 10 });
+  const puvodniLog = console.log; console.log = () => {};
+  const udalosti = require('../lib/eetUdalosti');
+  const konfigPuvodni = konfigTest();
+  udalosti.nastavitKonfiguraci(konfigPuvodni);
+  try {
+    await pool.query(`
+      CREATE TABLE zakaznici (id SERIAL PRIMARY KEY, jmeno TEXT, email TEXT, telefon TEXT, ulice TEXT, mesto TEXT, psc TEXT);
+      CREATE TABLE produkty (id SERIAL PRIMARY KEY, nazev TEXT, znacka TEXT, cena NUMERIC, na_eshopu BOOLEAN DEFAULT true, cena_pred_slevou INTEGER);
+      CREATE TABLE sklad (id SERIAL PRIMARY KEY, produkt_id INTEGER REFERENCES produkty(id), velikost TEXT, pocet_kusu INTEGER, dostupnost TEXT DEFAULT 'skladem', UNIQUE (produkt_id, velikost));
+      CREATE TABLE objednavky (id SERIAL PRIMARY KEY, zakaznik_id INTEGER REFERENCES zakaznici(id), stav TEXT DEFAULT 'nova',
+        celkem NUMERIC, doprava TEXT, platba TEXT, poznamka TEXT, vytvoreno TIMESTAMPTZ DEFAULT NOW());
+      CREATE TABLE objednavky_polozky (id SERIAL PRIMARY KEY, objednavka_id INTEGER REFERENCES objednavky(id), produkt_id INTEGER, velikost TEXT, pocet INTEGER, cena NUMERIC);
+      CREATE TABLE pohyby_skladu (id SERIAL PRIMARY KEY, produkt_id INTEGER, velikost TEXT, typ TEXT, pocet INTEGER, poznamka TEXT, datum TIMESTAMPTZ DEFAULT NOW());
+      CREATE TABLE nastaveni (klic TEXT PRIMARY KEY, hodnota JSONB);
+      INSERT INTO produkty (nazev, znacka, cena) VALUES ('Bota', 'Značka', 1000);
+      INSERT INTO sklad (produkt_id, velikost, pocet_kusu) VALUES (1, '24', 200);
+    `);
+    const mocky = { '../db/pool': pool, './emaily': new Proxy({}, { get: () => async () => {} }) };
+    const nacist = r => nacistRouterSMocky('../routes/' + r + '.js', mocky);
+    const prodejna = nacist('prodejna'); assert.equal(await vsePripraveno(20000), true);
+    nacist('poukazy'); nacist('objednavky'); nacist('promo'); nacist('poukazoveKarty');
+    nacist('evidencePlateb'); assert.equal(await vsePripraveno(20000), true);
+
+    const zavolat = async (router, metoda, cesta, req = {}) => {
+      const res = vytvoritRes();
+      await najitHandler(router, metoda, cesta)({ params: {}, query: {}, ip: '10.6.7.' + Math.floor(Math.random() * 250), ...req }, res);
+      return res;
+    };
+    const q = async (sql, p) => (await pool.query(sql, p)).rows;
+    const polozka = (produkt, cena, pocet = 1) => ({ produkt_id: produkt, nazev: 'Bota', velikost: '24', pocet, cena });
+    const jednotkaUdalosti = async (typ, id) => {
+      const u = await udalosti.stavDokladu(pool, typ, id);
+      const radky = await Promise.all(u.map(x => q('SELECT * FROM eet_udalosti WHERE id = $1', [x.id]).then(a => a[0])));
+      return radky.map(r => [r.id_provoz, r.id_pokl, Number(r.celk_trzba)]);
+    };
+
+    // ── 1) Prodej v pokladně pod PŮVODNÍ konfigurací (jednotka prodejny '11'/'POKL-1') ──
+    let res = await zavolat(prodejna, 'post', '/', { body: { klic: 'zmena-prodej-1', potvrdit_duplicitu: true, platba: 'hotovost', polozky: [polozka(1, 1000)] } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(await jednotkaUdalosti('prodej', res.body.id), [['11', 'POKL-1', 1000]]);
+    const prodejId = (await q('SELECT id FROM prodejna_prodeje ORDER BY id DESC LIMIT 1'))[0].id;
+
+    // ── 2) Konfigurace se MEZITÍM změní (jiná pokladna prodejny, jiná e-shop jednotka) –
+    //      simuluje reálnou situaci, kdy se EET_ID_POKL apod. změní mezi prodejem a jeho opravou ──
+    const konfigJiny = konfigTest({ jednotkaProdejna: { idProvoz: '99999999', idPokl: 'POKL-JINA' }, jednotkaEshop: { idProvoz: '712161', idPokl: 'ESHOP-JINY' } });
+    udalosti.nastavitKonfiguraci(konfigJiny);
+
+    // ── 3) Vratka TÉHOŽ prodeje pod ZMĚNĚNOU konfigurací musí přesto nést PŮVODNÍ jednotku
+    //      ('11'/'POKL-1'), ne tu aktuální ('99999999'/'POKL-JINA') – jde o totéž doklad u FS ──
+    res = await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'zmena-vratka-1', prodej_id: prodejId, castka: 1000, zpusob_vraceni: 'hotovost', polozky: [{ produkt_id: 1, velikost: '24', pocet: 1 }] } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(await jednotkaUdalosti('vratka', res.body.id), [['11', 'POKL-1', -1000]],
+      'vratka po změně konfigurace musí zdědit jednotku PŮVODNÍ události, ne přepočítat z aktuální konfigurace');
+
+    console.log = puvodniLog;
+  } finally {
+    console.log = puvodniLog;
+    udalosti.nastavitKonfiguraci(konfigPuvodni);
+    await pool.end();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  }
+});
