@@ -1955,6 +1955,19 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
     <p style="font-size:0.85rem;color:var(--text-light);margin:-4px 0 12px">Zákazník vrací zboží z dřívějšího nákupu a bere si jiné. Do tržeb jde jen doplatek nebo vrácený rozdíl.</p>
     <div id="vymenaMsg" role="status" aria-live="polite"></div>
     <div class="form-group">
+      <label>Co se doopravdy stalo?</label>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="radio" name="vymenaTyp" value="zapocet" checked onchange="prepnoutTypVymeny()" style="width:auto"> 🔄 Výměna zboží – zápočet, do tržeb jen rozdíl (doplatek/vrácení)</label>
+        <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="radio" name="vymenaTyp" value="samostatne" onchange="prepnoutTypVymeny()" style="width:auto"> ↩️➕ Dvě nezávislé platby – vratka a nový prodej zvlášť (nic se nezapočítává)</label>
+      </div>
+    </div>
+    <div class="info-box" id="vymenaSamostatneInfo" hidden>
+      Tohle není výměna zboží za zboží – zadejte to jako dvě samostatné věci, ať se peníze nepočítají dohromady:
+      <div style="margin-top:8px"><button class="btn btn-outline btn-sm" onclick="closeModal('modalVymena');otevritNovaVratka()">↩️ Otevřít Novou vratku</button></div>
+      <div style="font-size:0.78rem;color:var(--text-light);margin-top:6px">Nový prodej zadejte běžně v pokladně (Prodejna). Obě doklady spolu nijak nesouvisí.</div>
+    </div>
+    <div id="vymenaZapocetObsah">
+    <div class="form-group">
       <label for="vymenaUctenka">1. Číslo původní účtenky</label>
       <div style="display:flex;gap:8px">
         <input type="text" id="vymenaUctenka" inputmode="numeric" placeholder="např. 272" onkeydown="if(event.key==='Enter'){event.preventDefault();nacistUctenkuVymena();}">
@@ -1990,9 +2003,43 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
     <div class="form-group" id="vymenaKontaktPole" hidden><label for="vymenaKontakt">Okolnosti platby</label><select id="vymenaKontakt"><option value="osobni" selected>Osobní kontakt (u pultu)</option><option value="dalka">Na dálku (bez osobního kontaktu)</option></select></div>
     <div class="form-group" id="vymenaPrijatoSkupina" hidden><label for="vymenaPrijato">Přijato hotově (nepovinné, pro výpočet vrácení)</label><input type="number" id="vymenaPrijato" min="0" step="1"></div>
     <div class="form-group"><label for="vymenaDuvod">Důvod</label><input type="text" id="vymenaDuvod" placeholder="např. jiná velikost"></div>
+    </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modalVymena')">Zrušit</button>
       <button class="btn btn-primary" id="vymenaUlozitBtn" onclick="ulozitVymenu()">🔄 Uložit výměnu</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="modalOpravitZapocet">
+  <div class="modal" style="max-width:600px">
+    <h3>🔧 Opravit na samostatnou vratku a prodej</h3>
+    <div id="oprPopis" style="font-size:0.85rem;color:var(--text-light);margin-bottom:12px"></div>
+    <div id="oprMsg" role="status" aria-live="polite"></div>
+    <div class="form-group" id="oprIndexSkupina" hidden>
+      <label for="oprIndex">Položka se skutečnou cenou</label>
+      <select id="oprIndex" onchange="prepocitatOpravuZapoctu()"></select>
+    </div>
+    <div class="form-group"><label for="oprCena">Skutečná cena položky na nové účtence (Kč)</label><input type="number" id="oprCena" min="0" step="0.01" oninput="prepocitatOpravuZapoctu()"></div>
+    <div class="promo-uprava" style="grid-template-columns:1fr 1fr">
+      <div class="form-group" style="margin:0"><label for="oprPlatba">Nová účtenka – skutečná úhrada</label>
+        <select id="oprPlatba" onchange="prepocitatOpravuZapoctu()">
+          <option value="hotovost">💵 Hotovost</option>
+          <option value="karta">💳 Karta</option>
+          <option value="qr">📱 QR</option>
+        </select></div>
+      <div class="form-group" style="margin:0"><label for="oprZpusobVraceni">Vratka – jak se doopravdy vrátily peníze</label>
+        <select id="oprZpusobVraceni" onchange="prepocitatOpravuZapoctu()">
+          <option value="hotovost">💵 Hotovost</option>
+          <option value="karta">💳 Karta</option>
+          <option value="qr">📱 QR</option>
+          <option value="prevod">🏦 Převodem</option>
+        </select></div>
+    </div>
+    <div id="oprNahled" style="margin:12px 0;font-size:0.85rem;background:var(--cream);border-radius:10px;padding:10px 12px"></div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modalOpravitZapocet')">Zrušit</button>
+      <button class="btn btn-primary" id="oprUlozitBtn" onclick="potvrditOpravuZapoctu()">Uložit opravu</button>
     </div>
   </div>
 </div>
@@ -6971,7 +7018,7 @@ async function loadVratky() {
       <td>${escH(v.duvod)||'—'}</td>
       <td>${v.vraceno_na_sklad ? '✅' : '—'}</td>
       <td>${v.objednavka_id ? `<button class="btn btn-outline btn-sm" title="Vrátit kredit z poukazu / karty, kterým se objednávka platila u pultu" onclick="otevritKreditVratky(${Number(v.id)})">↩️ Kredit na poukaz</button> ` : ''}${!vymena ? `<button class="btn btn-outline btn-sm" title="Zákazník si místo peněz vzal jiné zboží – zapsat dodatečně jako výměnu" onclick="prevestNaVymenu(${Number(v.id)})">🔄 Byla to výměna</button>`
-        : maZapocet ? `<button class="btn btn-outline btn-sm" title="Výměna byla ve skutečnosti dvě nezávislé platby (ne zápočet zboží) – zapsat je samostatně" onclick="opravitNaSamostatnyProdej(${Number(v.id)})">🔧 Opravit na samostatnou vratku a prodej</button>`
+        : maZapocet ? `<button class="btn btn-outline btn-sm" title="Výměna byla ve skutečnosti dvě nezávislé platby (ne zápočet zboží) – zapsat je samostatně" onclick="otevritOpravuZapoctu(${Number(v.id)})">🔧 Opravit na samostatnou vratku a prodej</button>`
         : `<button class="btn btn-outline btn-sm" title="Opravit cenu položky na nové účtence #${Number(v.vymena_prodej_id)} (např. zapomenutá cena na pokladně)" onclick="opravitCenuPolozky(${Number(v.id)})">✏️ cena #${Number(v.vymena_prodej_id)}</button>`}</td>
     </tr>`;}).join('')}</tbody></table>`;
 }
@@ -7094,9 +7141,12 @@ async function opravitCenuPolozky(vratkaId) {
 
 // Oprava dřív zadané výměny, která ve skutečnosti byla dvě NEZÁVISLÉ platby (ne
 // zápočet hodnoty zboží) - POST /api/prodejna/vymeny/:vratka_id/zrusit-zapocet.
-// Nic se nebere natvrdo: cena, aktuální stav i ID dokladů se čtou z načtených dat;
-// před odesláním se ukáže původní i nový stav ke kontrole.
-async function opravitNaSamostatnyProdej(vratkaId) {
+// Formulář (modalOpravitZapocet) místo řady promptů: nic se nebere natvrdo -
+// cena, aktuální stav i ID dokladů se čtou z načtených dat (oprStavZapoctu),
+// náhled skutečných finančních pohybů se přepočítává živě před uložením.
+let oprStavZapoctu = null; // { vratkaId, prodejId }
+
+function otevritOpravuZapoctu(vratkaId) {
   const v = vratkyData.find(x => x.id === vratkaId);
   if (!v || !v.vymena_prodej_id) return;
   const p = prodejnaData.find(x => x.id === v.vymena_prodej_id);
@@ -7104,51 +7154,76 @@ async function opravitNaSamostatnyProdej(vratkaId) {
   if (!(Number(p.vymena_castka) > 0)) { alert(`Účtenka #${p.id} už nemá žádný zápočet ke zrušení.`); return; }
   const polozky = Array.isArray(p.polozky) ? p.polozky : [];
   if (!polozky.length) { alert(`Účtenka #${p.id} nemá žádné položky.`); return; }
-  let index = 0;
+  oprStavZapoctu = { vratkaId: v.id, prodejId: p.id };
+  document.getElementById('oprMsg').innerHTML = '';
+  document.getElementById('oprPopis').innerHTML = `Vratka #${v.id} (${kcFmt(v.castka)}) byla spojená jako výměna s účtenkou #${p.id} (zápočet ${kcFmt(p.vymena_castka)}). Zadejte, jak to doopravdy bylo – odkaz zůstane jen informativní.`;
+  const indexSkupina = document.getElementById('oprIndexSkupina');
+  const indexSelect = document.getElementById('oprIndex');
   if (polozky.length > 1) {
-    const seznam = polozky.map((x, i) => `${i + 1}) ${x.nazev} vel.${x.velikost} x${x.pocet} – ${Number(x.cena).toLocaleString('cs-CZ')} Kč`).join('\n');
-    const zadano = prompt(`Účtenka #${p.id} má víc položek – napište číslo té, které má skutečnou cenu:\n\n${seznam}`);
-    if (zadano === null) return;
-    index = parseInt(zadano, 10) - 1;
-    if (!(index >= 0 && index < polozky.length)) { alert('Neplatné číslo položky.'); return; }
+    indexSelect.innerHTML = polozky.map((x, i) => `<option value="${i}">${escH(x.nazev)} vel.${escH(String(x.velikost))} x${x.pocet} – ${kcFmt(x.cena)}</option>`).join('');
+    indexSkupina.hidden = false;
+  } else {
+    indexSkupina.hidden = true;
+    indexSelect.innerHTML = '<option value="0"></option>';
   }
-  const polozka = polozky[index];
+  document.getElementById('oprCena').value = Number(polozky[0].cena);
+  document.getElementById('oprPlatba').value = 'hotovost';
+  document.getElementById('oprZpusobVraceni').value = ['hotovost', 'karta', 'qr', 'prevod'].includes(v.zpusob_vraceni) ? v.zpusob_vraceni : 'hotovost';
+  openModal('modalOpravitZapocet');
+  prepocitatOpravuZapoctu();
+}
 
-  const zadanaCena = prompt(`Skutečná cena položky (${polozka.nazev} vel.${polozka.velikost}) na účtence #${p.id}:\nNyní v zápočtu ${Number(polozka.cena).toLocaleString('cs-CZ')} Kč. Skutečná cena (Kč):`);
-  if (zadanaCena === null) return;
-  const cena = kcVstup(zadanaCena);
-  if (!Number.isFinite(cena) || cena < 0) { alert('Neplatná cena.'); return; }
-
-  const platba = (prompt(`Jak zákazník opravdu zaplatil novou účtenku #${p.id}? Napište: hotovost, karta nebo qr.`, 'hotovost') || '').trim().toLowerCase();
-  if (!['hotovost', 'karta', 'qr'].includes(platba)) { alert('Zadejte hotovost, karta nebo qr.'); return; }
-
-  const zpusobVraceniDefault = ['hotovost', 'karta', 'qr', 'prevod'].includes(v.zpusob_vraceni) ? v.zpusob_vraceni : 'hotovost';
-  const zpusobVraceni = (prompt(`Jak byly u vratky #${v.id} opravdu vráceny peníze (${Number(v.castka).toLocaleString('cs-CZ')} Kč)? Napište: hotovost, karta, qr nebo prevod.`, zpusobVraceniDefault) || '').trim().toLowerCase();
-  if (!['hotovost', 'karta', 'qr', 'prevod'].includes(zpusobVraceni)) { alert('Zadejte hotovost, karta, qr nebo prevod.'); return; }
-
+// Spočítá náhled ze zadaných hodnot ve formuláři; vrátí null (a ukáže chybu),
+// když vstup není platný, jinak { index, cena, platba, zpusobVraceni }.
+function prepocitatOpravuZapoctu() {
+  const nahled = document.getElementById('oprNahled');
+  if (!oprStavZapoctu) return null;
+  const v = vratkyData.find(x => x.id === oprStavZapoctu.vratkaId);
+  const p = prodejnaData.find(x => x.id === oprStavZapoctu.prodejId);
+  if (!v || !p) return null;
+  const polozky = Array.isArray(p.polozky) ? p.polozky : [];
+  const index = polozky.length > 1 ? parseInt(document.getElementById('oprIndex').value, 10) : 0;
+  const cena = Number(document.getElementById('oprCena').value);
+  const platba = document.getElementById('oprPlatba').value;
+  const zpusobVraceni = document.getElementById('oprZpusobVraceni').value;
+  if (!Number.isFinite(cena) || cena < 0 || document.getElementById('oprCena').value === '') {
+    nahled.innerHTML = '<div class="error-msg">Zadejte platnou cenu (0 nebo víc).</div>';
+    return null;
+  }
   const sleva = Number(p.sleva) || 0;
-  const novyMezisoucet = polozky.reduce((s, x, i) => s + Number(x.pocet) * Number(i === index ? cena : x.cena), 0);
-  const noveCelkem = Math.round((novyMezisoucet - sleva) * 100) / 100;
-  if (noveCelkem < 0) { alert('Nová cena je nižší než sleva na účtence – nejdřív opravte slevu.'); return; }
+  const mezisoucet = polozky.reduce((s, x, i) => s + Number(x.pocet) * Number(i === index ? cena : x.cena), 0);
+  const celkem = Math.round((mezisoucet - sleva) * 100) / 100;
+  if (celkem < 0) {
+    nahled.innerHTML = '<div class="error-msg">Nová cena je nižší než sleva na účtence – nejdřív opravte slevu.</div>';
+    return null;
+  }
+  nahled.innerHTML = `<strong>Skutečné finanční pohyby po uložení:</strong><br>
+    • Vratka #${v.id}: ${kcFmt(v.castka)} ${escH(ZPUSOB_VRACENI[zpusobVraceni] || zpusobVraceni)}<br>
+    • Účtenka #${p.id}: ${kcFmt(celkem)} ${escH(platbaLabel(platba))}<br>
+    <span style="color:var(--text-light)">Teď: zápočet ${kcFmt(p.vymena_castka)}, účtenka ${kcFmt(p.celkem)} „${escH(platbaLabel(p.platba))}“, vratka způsob „${escH(ZPUSOB_VRACENI[v.zpusob_vraceni] || v.zpusob_vraceni || 'neuvedeno')}“.</span>`;
+  return { index, cena, platba, zpusobVraceni, celkem };
+}
 
-  const text = `Opravit na dvě nezávislé platby?\n\n` +
-    `PŮVODNĚ (zápočet):\n` +
-    `• Účtenka #${p.id}: celkem ${Number(p.celkem).toLocaleString('cs-CZ')} Kč, zápočet ${Number(p.vymena_castka).toLocaleString('cs-CZ')} Kč, platba „${platbaLabel(p.platba)}“\n` +
-    `• Vratka #${v.id}: ${Number(v.castka).toLocaleString('cs-CZ')} Kč, způsob „${ZPUSOB_VRACENI[v.zpusob_vraceni] || v.zpusob_vraceni || 'neuvedeno'}“\n\n` +
-    `NOVĚ (bez zápočtu):\n` +
-    `• Účtenka #${p.id}: celkem ${noveCelkem.toLocaleString('cs-CZ')} Kč, platba „${platbaLabel(platba)}“\n` +
-    `• Vratka #${v.id}: ${Number(v.castka).toLocaleString('cs-CZ')} Kč, způsob „${ZPUSOB_VRACENI[zpusobVraceni] || zpusobVraceni}“\n\n` +
-    `Odkaz na výměnu zůstane u vratky jen informativně, do tržeb a uzávěrky půjdou obě částky samostatně.`;
-  if (!confirm(text)) return;
-
+async function potvrditOpravuZapoctu() {
+  const vysledek = prepocitatOpravuZapoctu();
+  if (!vysledek) return;
+  const { index, cena, platba, zpusobVraceni } = vysledek;
+  const btn = document.getElementById('oprUlozitBtn');
+  const msg = document.getElementById('oprMsg');
+  btn.disabled = true;
   try {
-    const res = await adminFetch(API+'/prodejna/vymeny/'+v.id+'/zrusit-zapocet', { method:'POST', headers:{'Content-Type':'application/json'},
+    const res = await adminFetch(API + '/prodejna/vymeny/' + oprStavZapoctu.vratkaId + '/zrusit-zapocet', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ index, cena, platba, zpusob_vraceni: zpusobVraceni }) });
-    const data = await res.json().catch(()=>({}));
-    if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
-    alert(`Hotovo. Účtenka #${p.id}: ${Number(data.prodej.celkem).toLocaleString('cs-CZ')} Kč (${platbaLabel(data.prodej.platba)}). Vratka #${v.id}: ${Number(data.vratka.castka).toLocaleString('cs-CZ')} Kč (${ZPUSOB_VRACENI[data.vratka.zpusob_vraceni] || data.vratka.zpusob_vraceni}).`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { msg.innerHTML = `<div class="error-msg">${escH(data.chyba || 'Opravu se nepodařilo uložit.')}</div>`; return; }
+    closeModal('modalOpravitZapocet');
+    alert(`Hotovo. Účtenka #${data.prodej.id}: ${kcFmt(data.prodej.celkem)} (${platbaLabel(data.prodej.platba)}). Vratka #${data.vratka.id}: ${kcFmt(data.vratka.castka)} (${ZPUSOB_VRACENI[data.vratka.zpusob_vraceni] || data.vratka.zpusob_vraceni}).`);
     loadVratky(); loadProdejna(); loadPrehled();
-  } catch(e) { alert('Chyba spojení – nic se nezměnilo.'); }
+  } catch (e) {
+    msg.innerHTML = '<div class="error-msg">Chyba spojení – nic se nezměnilo.</div>';
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function hledatEanVratka() {
@@ -8718,12 +8793,23 @@ async function ulozitVratku() {
 // ═══════════════════════════════
 let vymenaPuvodni = null; // načtená původní účtenka
 
+// Výchozí volba „zápočet“ se vrátí vždy při otevření – dřívější omyl (dvě
+// nezávislé platby zadané jako výměna) se tak nemůže zopakovat jen proto,
+// že admin zapomene přepnout zpátky z předchozího otevření.
+function prepnoutTypVymeny() {
+  const samostatne = document.querySelector('input[name="vymenaTyp"]:checked').value === 'samostatne';
+  document.getElementById('vymenaSamostatneInfo').hidden = !samostatne;
+  document.getElementById('vymenaZapocetObsah').hidden = samostatne;
+  document.getElementById('vymenaUlozitBtn').hidden = samostatne;
+}
 function otevritVymenu() {
   vymenaPuvodni = null;
   ['vymenaUctenka','vymenaEan','vymenaZapocet','vymenaPrijato','vymenaDuvod'].forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('vymenaPlatba').value = '';
   document.getElementById('vymenaKontakt').value = 'osobni';
   ['vymenaMsg','vymenaVracene','vymenaNove','vymenaEanMsg'].forEach(id => { document.getElementById(id).innerHTML = ''; });
+  document.querySelector('input[name="vymenaTyp"][value="zapocet"]').checked = true;
+  prepnoutTypVymeny();
   prepocitatVymenu();
   openModal('modalVymena');
   if (!prodejnaSkladData.length) nacistSkladProProdejna();
