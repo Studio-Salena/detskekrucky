@@ -14,6 +14,7 @@ const eetFronta = require('../lib/eetFronta');
 
 // Jak byly peníze z vratky vráceny (hotově se odečítá z hotovosti v uzávěrce)
 const ZPUSOBY_VRACENI = vymena.PLATBY;
+const kc = n => Math.round(Number(n) * 100) / 100;
 
 // Vše v tomto souboru je admin-only (prodejna i vratky jsou interní data)
 router.use(vyzadovatAdmina);
@@ -235,6 +236,71 @@ router.put('/:id', async (req, res) => {
     );
     await client.query('COMMIT');
     res.json(result.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ chyba: err.message });
+  } finally {
+    client.release();
+  }
+});
+
+// PUT /api/prodejna/:id/polozka-cena { index, cena } – dodatečná oprava ceny jedné
+// už uložené položky (zapomenutá/špatná cena na pokladně). Mění jen cenu a z ní
+// dopočítané mezisoucet/celkem, počet kusů ani produkt se nemění, sklad se nehýbe
+// (už proběhl při prodeji). Evidence plateb (lib/evidencePlateb.js) se opraví
+// stejným způsobem jako při změně platby nebo převodu na výměnu: původní příjem
+// (pokud existoval) se stornuje a zapíše se nový ve správné výši. Nejde použít
+// u účtenky placené nebo zápočtené poukazem/výměnou - tam by se cena rozešla
+// s hodnotou poukazu/zápočtu, který už byl spočítaný a případně vyčerpaný.
+router.put('/:id/polozka-cena', async (req, res) => {
+  const id = Number(req.params.id);
+  const index = Number(req.body && req.body.index);
+  const cena = Number(req.body && req.body.cena);
+  if (!Number.isInteger(id)) return res.status(400).json({ chyba: 'Neplatné číslo účtenky.' });
+  if (!Number.isInteger(index) || index < 0) return res.status(400).json({ chyba: 'Neplatný index položky.' });
+  if (!Number.isFinite(cena) || cena < 0 || cena > 1e6) return res.status(400).json({ chyba: 'Neplatná cena.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const prodej = (await client.query('SELECT * FROM prodejna_prodeje WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    if (!prodej) { await client.query('ROLLBACK'); return res.status(404).json({ chyba: 'Prodej nenalezen.' }); }
+    if (eetZamek.jeZamceny(prodej.vytvoreno) || await evidence.maUdalostEet(client, 'prodej', id)) {
+      await client.query('ROLLBACK'); return res.status(409).json({ chyba: eetZamek.CHYBA_ZAMKU });
+    }
+    if (Number(prodej.vymena_castka) > 0 || Number(prodej.poukaz_castka) > 0 || prodej.platba === 'poukaz') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ chyba: 'U účtenky placené nebo zápočtené poukazem/výměnou nejde cenu položky takto opravit.' });
+    }
+    const polozky = Array.isArray(prodej.polozky) ? prodej.polozky.slice() : [];
+    if (!polozky[index]) { await client.query('ROLLBACK'); return res.status(400).json({ chyba: 'Položka s tímto indexem neexistuje.' }); }
+    const puvodniCena = Number(polozky[index].cena);
+    polozky[index] = { ...polozky[index], cena: kc(cena) };
+    const mezisoucet = kc(polozky.reduce((s, p) => s + Number(p.pocet) * Number(p.cena), 0));
+    const sleva = Number(prodej.sleva) || 0;
+    if (sleva > mezisoucet) { await client.query('ROLLBACK'); return res.status(409).json({ chyba: 'Nová cena je nižší než zadaná sleva na účtence – opravte nejdřív slevu.' }); }
+    const celkem = kc(mezisoucet - sleva);
+
+    const klic = `oprava-ceny:${id}:${index}:${Date.now()}`;
+    const poznamka = `Oprava ceny položky #${index + 1} u účtenky #${id} (${puvodniCena} → ${kc(cena)} Kč)`;
+    const storna = await evidence.stornovatPrijmy(client, { zdroj_typ: 'prodej', zdroj_id: id, klicPrefix: klic, poznamka });
+    if (celkem > 0) {
+      if (storna.length) {
+        const vzor = storna[0];
+        await evidence.zapsatPlatbu(client, { klic: klic + ':prijem', typ: 'prijem', castka: celkem, zpusob: vzor.zpusob,
+          okolnosti: vzor.okolnosti, kontaktni: vzor.kontaktni, prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: id, poznamka });
+      } else if (['hotovost', 'karta', 'qr'].includes(prodej.platba)) {
+        await evidence.zapsatPlatbu(client, { klic: klic + ':prijem', typ: 'prijem', castka: celkem, zpusob: prodej.platba,
+          okolnosti: 'prodejna', kontaktni: true, prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: id, poznamka });
+      }
+    }
+    const novy = (await client.query(
+      'UPDATE prodejna_prodeje SET polozky = $2, mezisoucet = $3, celkem = $4 WHERE id = $1 RETURNING *',
+      [id, JSON.stringify(polozky), mezisoucet, celkem]
+    )).rows[0];
+    await client.query('INSERT INTO prodejna_opravy (prodej_id, popis, puvodni) VALUES ($1,$2,$3)',
+      [id, poznamka, JSON.stringify({ polozky: prodej.polozky, mezisoucet: prodej.mezisoucet, celkem: prodej.celkem })]);
+    await client.query('COMMIT');
+    res.json(novy);
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     res.status(500).json({ chyba: err.message });
