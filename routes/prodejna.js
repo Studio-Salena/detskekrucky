@@ -791,4 +791,114 @@ router.delete('/vratky/:id', async (req, res) => {
   }
 });
 
+// POST /api/prodejna/vymeny/:vratka_id/zrusit-zapocet { index, cena, platba, zpusob_vraceni }
+// Zruší finanční zápočet u dřív zadané výměny (vratka + účtenka s vymena_castka > 0),
+// když ve skutečnosti nešlo o zápočet zboží, ale o DVĚ NEZÁVISLÉ platby (např. vrácení
+// peněz na kartu + samostatný nový nákup v hotovosti). Opraví v jedné transakci:
+//   - cenu položky na nové účtence (index/cena) a z ní přepočítané mezisoučet/celkem,
+//   - vymena_castka na 0 (účtenka přestává být "placená zápočtem"),
+//   - skutečný způsob platby nové účtenky a skutečný způsob vrácení u vratky,
+//   - evidenci plateb (storno chybného zápisu + nový se skutečností).
+// Vazba vratka.vymena_prodej_id ZŮSTÁVÁ - slouží už jen jako informativní odkaz v
+// adminu ("🔄 výměna za účtenku #..."), nic nepočítá: uzávěrka (hotovostVPokladne
+// v admin.html) i tisk účtenky čtou výhradně vymena_castka/celkem/platba/
+// zpusob_vraceni, takže po vynulování zápočtu žádný report už žádný zápočet
+// nevykáže - ponechaný odkaz nemůže způsobit další (skryté) finanční spárování.
+// Pojistka proti duplicitní opravě: vyžaduje vymena_castka > 0 (po první opravě je
+// 0, druhé volání se tedy samo odmítne). Sklad se nemění - zboží se fyzicky
+// přesunulo už při původním zápisu výměny, tahle oprava je čistě finanční/evidenční.
+// Historie původního dokladu zůstává (prodejna_prodeje/vratky se jen aktualizují,
+// smazání zakázáno jinde; původní hodnoty jdou navíc do prodejna_opravy).
+router.post('/vymeny/:vratka_id/zrusit-zapocet', async (req, res) => {
+  const vratkaId = Number(req.params.vratka_id);
+  const index = Number(req.body && req.body.index);
+  const cena = Number(req.body && req.body.cena);
+  const platba = String((req.body && req.body.platba) || '');
+  const zpusobVraceni = String((req.body && req.body.zpusob_vraceni) || '');
+  if (!Number.isInteger(vratkaId)) return res.status(400).json({ chyba: 'Neplatné číslo vratky.' });
+  if (!Number.isInteger(index) || index < 0) return res.status(400).json({ chyba: 'Neplatný index položky.' });
+  if (!Number.isFinite(cena) || cena < 0 || cena > 1e6) return res.status(400).json({ chyba: 'Neplatná cena.' });
+  if (!['hotovost', 'karta', 'qr'].includes(platba)) return res.status(400).json({ chyba: 'Vyberte skutečný způsob platby nové účtenky.' });
+  if (!vymena.PLATBY.includes(zpusobVraceni)) return res.status(400).json({ chyba: 'Vyberte skutečný způsob vrácení peněz.' });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const vratka = (await client.query('SELECT * FROM vratky WHERE id = $1 FOR UPDATE', [vratkaId])).rows[0];
+    if (!vratka) { await client.query('ROLLBACK'); return res.status(404).json({ chyba: `Vratka #${vratkaId} neexistuje.` }); }
+    if (!vratka.vymena_prodej_id) { await client.query('ROLLBACK'); return res.status(400).json({ chyba: `Vratka #${vratkaId} není výměna se zápočtem.` }); }
+    const prodej = (await client.query('SELECT * FROM prodejna_prodeje WHERE id = $1 FOR UPDATE', [vratka.vymena_prodej_id])).rows[0];
+    if (!prodej) { await client.query('ROLLBACK'); return res.status(404).json({ chyba: `Účtenka #${vratka.vymena_prodej_id} neexistuje.` }); }
+    // Ověření skutečného stavu DB těsně před zápisem (uvnitř zamčené transakce) +
+    // pojistka proti duplicitní opravě: bez zápočtu není co rušit (ať už od začátku,
+    // nebo proto, že tahle oprava už jednou proběhla).
+    if (!(Number(prodej.vymena_castka) > 0)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ chyba: `Účtenka #${prodej.id} nemá žádný zápočet ke zrušení (možná je to oprava podruhé).` });
+    }
+    if (eetZamek.jeZamceny(prodej.vytvoreno) || eetZamek.jeZamceny(vratka.vytvoreno)
+      || await evidence.maUdalostEet(client, 'prodej', prodej.id) || await evidence.maUdalostEet(client, 'vratka', vratka.id)) {
+      await client.query('ROLLBACK'); return res.status(409).json({ chyba: eetZamek.CHYBA_ZAMKU });
+    }
+    const polozky = Array.isArray(prodej.polozky) ? prodej.polozky.slice() : [];
+    if (!polozky[index]) { await client.query('ROLLBACK'); return res.status(400).json({ chyba: 'Položka s tímto indexem neexistuje.' }); }
+    polozky[index] = { ...polozky[index], cena: kc(cena) };
+    const mezisoucet = kc(polozky.reduce((s, p) => s + Number(p.pocet) * Number(p.cena), 0));
+    const sleva = Number(prodej.sleva) || 0;
+    if (sleva > mezisoucet) { await client.query('ROLLBACK'); return res.status(409).json({ chyba: 'Nová cena je nižší než zadaná sleva na účtence – opravte nejdřív slevu.' }); }
+    const celkem = kc(mezisoucet - sleva);
+
+    const klic = `zruseni-zapoctu:${vratkaId}:${prodej.id}:${Date.now()}`;
+    const poznamka = `Zrušení zápočtu výměny (vratka #${vratkaId} ↔ účtenka #${prodej.id}): dvě nezávislé platby, ne zápočet zboží.`;
+
+    const storna = await evidence.stornovatPrijmy(client, { zdroj_typ: 'prodej', zdroj_id: prodej.id, klicPrefix: klic + ':prodej', poznamka });
+    if (celkem > 0) {
+      if (storna.length) {
+        const vzor = storna[0];
+        await evidence.zapsatPlatbu(client, { klic: klic + ':prodej:prijem', typ: 'prijem', castka: celkem, zpusob: platba,
+          okolnosti: vzor.okolnosti, kontaktni: vzor.kontaktni, prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: prodej.id, poznamka });
+      } else {
+        await evidence.zapsatPlatbu(client, { klic: klic + ':prodej:prijem', typ: 'prijem', castka: celkem, zpusob: platba,
+          okolnosti: 'prodejna', kontaktni: true, prijato_at: prodej.datum, zdroj_typ: 'prodej', zdroj_id: prodej.id, poznamka });
+      }
+    }
+
+    const vraceniStara = (await client.query(
+      `SELECT p.* FROM platby p WHERE p.zdroj_typ = 'vratka' AND p.zdroj_id = $1 AND p.typ = 'vraceni'
+         AND NOT EXISTS (SELECT 1 FROM platby s WHERE s.opravuje_id = p.id) ORDER BY p.id`, [vratkaId])).rows;
+    for (const r of vraceniStara) {
+      await evidence.zapsatPlatbu(client, { klic: `${klic}:vratka:storno:${r.id}`, typ: 'storno_vraceni', castka: r.castka, zpusob: r.zpusob,
+        okolnosti: r.okolnosti, kontaktni: r.kontaktni, zdroj_typ: 'vratka', zdroj_id: vratkaId, opravuje_id: r.id, poznamka });
+    }
+    if (Number(vratka.castka) > 0) {
+      const naDalku = zpusobVraceni === 'prevod';
+      await evidence.zapsatPlatbu(client, { klic: `${klic}:vratka:vraceni`, typ: 'vraceni', castka: Number(vratka.castka), zpusob: zpusobVraceni,
+        okolnosti: naDalku ? 'eshop' : 'prodejna', kontaktni: !naDalku, prijato_at: vratka.vytvoreno, zdroj_typ: 'vratka', zdroj_id: vratkaId, poznamka });
+    }
+
+    const novyProdej = (await client.query(
+      `UPDATE prodejna_prodeje SET polozky = $2, mezisoucet = $3, celkem = $4, vymena_castka = 0, platba = $5 WHERE id = $1 RETURNING *`,
+      [prodej.id, JSON.stringify(polozky), mezisoucet, celkem, platba]
+    )).rows[0];
+    const novaVratka = (await client.query(
+      'UPDATE vratky SET zpusob_vraceni = $2 WHERE id = $1 RETURNING *', [vratkaId, zpusobVraceni]
+    )).rows[0];
+
+    await client.query('INSERT INTO prodejna_opravy (prodej_id, vratka_id, popis, puvodni) VALUES ($1,$2,$3,$4)', [
+      prodej.id, vratkaId, poznamka,
+      JSON.stringify({
+        prodej: { polozky: prodej.polozky, mezisoucet: prodej.mezisoucet, celkem: prodej.celkem, vymena_castka: prodej.vymena_castka, platba: prodej.platba },
+        vratka: { zpusob_vraceni: vratka.zpusob_vraceni }
+      })
+    ]);
+    await client.query('COMMIT');
+    res.json({ prodej: novyProdej, vratka: novaVratka });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    res.status(500).json({ chyba: err.message });
+  } finally {
+    client.release();
+  }
+});
+
 module.exports = router;
