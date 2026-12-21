@@ -3041,6 +3041,13 @@ async function nacistPlatbyADobirky() {
   } catch (e) { msg.innerHTML = '<div class="error-msg">Platby nejde načíst (chyba spojení).</div>'; }
 }
 const kcFmt = n => Number(n).toLocaleString('cs-CZ') + ' Kč';
+// Převod ručně zadané ceny z promptu na číslo – přijme i běžné české zápisy
+// ("692,-", "692 Kč", "1 692,50"), ne jen holé číslo s tečkou. Prázdný/jen
+// mezery vstup je neplatný (NaN), nikdy se nepřevede na 0 Kč.
+const kcVstup = t => {
+  const c = String(t).trim().replace(/kč/gi, '').replace(/,-\s*$/, '').replace(/\s+/g, '').replace(',', '.');
+  return c === '' ? NaN : Number(c);
+};
 function moznostiPrirazeni(volno, ucelEet) {
   // platba u pultu odeslaná do EET: jen podle účelu z přijetí (server jiné přiřazení odmítne)
   const o = ucelEet === 'poukaz' ? [] : dataKUhrade.objednavky.map(x => `<option value="o:${x.id}" data-max="${Math.min(volno, x.zbyva)}">Objednávka ${escH(x.cislo || '#' + x.id)} – ${escH(x.obj_jmeno || '')} – zbývá ${kcFmt(x.zbyva)}</option>`);
@@ -7073,7 +7080,7 @@ async function opravitCenuPolozky(vratkaId) {
   const polozka = polozky[index];
   const zadanaCena = prompt(`Účtenka #${p.id} – ${polozka.nazev} vel.${polozka.velikost}:\nNynější cena ${Number(polozka.cena).toLocaleString('cs-CZ')} Kč. Nová cena (Kč):`);
   if (zadanaCena === null) return;
-  const cena = Number(String(zadanaCena).replace(',', '.'));
+  const cena = kcVstup(zadanaCena);
   if (!Number.isFinite(cena) || cena < 0) { alert('Neplatná cena.'); return; }
   if (!confirm(`Nastavit cenu položky na ${cena.toLocaleString('cs-CZ')} Kč a přepočítat celkem účtenky #${p.id}?`)) return;
   try {
@@ -7109,7 +7116,7 @@ async function opravitNaSamostatnyProdej(vratkaId) {
 
   const zadanaCena = prompt(`Skutečná cena položky (${polozka.nazev} vel.${polozka.velikost}) na účtence #${p.id}:\nNyní v zápočtu ${Number(polozka.cena).toLocaleString('cs-CZ')} Kč. Skutečná cena (Kč):`);
   if (zadanaCena === null) return;
-  const cena = Number(String(zadanaCena).replace(',', '.'));
+  const cena = kcVstup(zadanaCena);
   if (!Number.isFinite(cena) || cena < 0) { alert('Neplatná cena.'); return; }
 
   const platba = (prompt(`Jak zákazník opravdu zaplatil novou účtenku #${p.id}? Napište: hotovost, karta nebo qr.`, 'hotovost') || '').trim().toLowerCase();
