@@ -134,6 +134,28 @@ test('PostgreSQL: zrušení zápočtu výměny – dvě nezávislé platby míst
     // a číselné hodnoty zůstaly z první (úspěšné) opravy, ne z odmítnutého druhého pokusu
     assert.equal(Number((await q('SELECT celkem FROM prodejna_prodeje WHERE id=$1', [prodejId]))[0].celkem), 692);
 
+    // ── Zámky řádků při souběžné opravě: dva požadavky na STEJNOU vratku najednou
+    //    smí uspět jen jednou (FOR UPDATE na vratku i prodej, stejné pořadí jako
+    //    /vymeny/prevest - žádné riziko deadlocku), evidence nevznikne dvakrát ──
+    await pool.query(`INSERT INTO sklad VALUES (3, '27', 5), (4, '27', 5)`);
+    const puvodni3 = (await pool.query(`INSERT INTO prodejna_prodeje (platba, polozky, celkem, mezisoucet, sleva)
+      VALUES ('hotovost', $1, 400, 400, 0) RETURNING id`,
+      [JSON.stringify([{ produkt_id: 3, nazev: 'Souběh bota', velikost: '27', pocet: 1, cena: 400 }])])).rows[0].id;
+    r = await zavolat('post', '/vymeny', {
+      prodej_id: puvodni3, vracene: [{ produkt_id: 3, nazev: 'Souběh bota', velikost: '27', pocet: 1, cena: 400 }],
+      nove: [{ produkt_id: 4, nazev: 'Souběh nová', velikost: '27', pocet: 1, cena: 50 }], zapocet: 400, platba: 'hotovost'
+    });
+    assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+    const vratka3Id = r.body.vratka.id, prodej3Id = r.body.prodej.id;
+    const vysledky = await Promise.all([1, 2].map(() =>
+      zavolat('post', '/vymeny/:vratka_id/zrusit-zapocet', { index: 0, cena: 400, platba: 'hotovost', zpusob_vraceni: 'karta' }, { vratka_id: String(vratka3Id) })
+    ));
+    const stavy = vysledky.map(x => x.statusCode).sort();
+    assert.deepEqual(stavy, [200, 409], 'ze dvou souběžných požadavků uspěje přesně jeden');
+    assert.equal(Number((await q('SELECT vymena_castka FROM prodejna_prodeje WHERE id=$1', [prodej3Id]))[0].vymena_castka), 0);
+    const vraceniSoubeh = await q("SELECT typ FROM platby WHERE zdroj_typ='vratka' AND zdroj_id=$1 ORDER BY id", [vratka3Id]);
+    assert.deepEqual(vraceniSoubeh.map(x => x.typ), ['vraceni', 'storno_vraceni', 'vraceni'], 'oprava evidence proběhla jen jednou, i při souběhu');
+
     // ── Neexistující vratka / vratka bez výměny ──
     r = await zavolat('post', '/vymeny/:vratka_id/zrusit-zapocet', { index: 0, cena: 1, platba: 'hotovost', zpusob_vraceni: 'hotovost' }, { vratka_id: '999999' });
     assert.equal(r.statusCode, 404);
