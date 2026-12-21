@@ -51,3 +51,48 @@ test('prepocitatOpravuZapoctu: cena nižší než sleva je odmítnuta', () => {
   const vysledek = spustit(dokument, [v], [p], { vratkaId: 7, prodejId: 408 });
   assert.equal(vysledek, null);
 });
+
+// ── Nová výměna: žádná varianta předvolená, obsah se odemkne až po výběru ──
+function nacistPrepnoutTypVymeny() {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'admin.html'), 'utf8').replace(/\r\n/g, '\n');
+  const a = html.indexOf('function prepnoutTypVymeny(');
+  const b = html.indexOf('\nfunction otevritVymenu(');
+  const kod = html.slice(a, b);
+  return new Function('document', kod + '; prepnoutTypVymeny();');
+}
+
+function falesnyDokumentTyp(zvolenaHodnota) {
+  const hidden = {};
+  return {
+    stav: hidden,
+    querySelector: sel => (sel === 'input[name="vymenaTyp"]:checked' && zvolenaHodnota) ? { value: zvolenaHodnota } : null,
+    getElementById: id => ({ set hidden(v) { hidden[id] = v; }, get hidden() { return hidden[id]; } })
+  };
+}
+
+test('prepnoutTypVymeny: bez výběru je obsah i tlačítko Uložit skryté, hint vidět', () => {
+  const dokument = falesnyDokumentTyp(null);
+  nacistPrepnoutTypVymeny()(dokument);
+  assert.equal(dokument.stav.vymenaVyberHint, false);
+  assert.equal(dokument.stav.vymenaZapocetObsah, true);
+  assert.equal(dokument.stav.vymenaSamostatneInfo, true);
+  assert.equal(dokument.stav.vymenaUlozitBtn, true);
+});
+
+test('prepnoutTypVymeny: výběr "zapocet" odemkne jen zápočtový obsah', () => {
+  const dokument = falesnyDokumentTyp('zapocet');
+  nacistPrepnoutTypVymeny()(dokument);
+  assert.equal(dokument.stav.vymenaVyberHint, true);
+  assert.equal(dokument.stav.vymenaZapocetObsah, false);
+  assert.equal(dokument.stav.vymenaSamostatneInfo, true);
+  assert.equal(dokument.stav.vymenaUlozitBtn, false);
+});
+
+test('prepnoutTypVymeny: výběr "samostatne" ukáže jen info box, ne tlačítko Uložit', () => {
+  const dokument = falesnyDokumentTyp('samostatne');
+  nacistPrepnoutTypVymeny()(dokument);
+  assert.equal(dokument.stav.vymenaVyberHint, true);
+  assert.equal(dokument.stav.vymenaZapocetObsah, true);
+  assert.equal(dokument.stav.vymenaSamostatneInfo, false);
+  assert.equal(dokument.stav.vymenaUlozitBtn, true);
+});

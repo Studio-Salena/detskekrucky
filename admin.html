@@ -1957,9 +1957,10 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
     <div class="form-group">
       <label>Co se doopravdy stalo?</label>
       <div style="display:flex;flex-direction:column;gap:6px">
-        <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="radio" name="vymenaTyp" value="zapocet" checked onchange="prepnoutTypVymeny()" style="width:auto"> 🔄 Výměna zboží – zápočet, do tržeb jen rozdíl (doplatek/vrácení)</label>
+        <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="radio" name="vymenaTyp" value="zapocet" onchange="prepnoutTypVymeny()" style="width:auto"> 🔄 Výměna zboží – zápočet, do tržeb jen rozdíl (doplatek/vrácení)</label>
         <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="radio" name="vymenaTyp" value="samostatne" onchange="prepnoutTypVymeny()" style="width:auto"> ↩️➕ Dvě nezávislé platby – vratka a nový prodej zvlášť (nic se nezapočítává)</label>
       </div>
+      <div class="error-msg" id="vymenaVyberHint" style="margin-top:6px">Nejdřív vyberte, co se doopravdy stalo.</div>
     </div>
     <div class="info-box" id="vymenaSamostatneInfo" hidden>
       Tohle není výměna zboží za zboží – zadejte to jako dvě samostatné věci, ať se peníze nepočítají dohromady:
@@ -8793,14 +8794,16 @@ async function ulozitVratku() {
 // ═══════════════════════════════
 let vymenaPuvodni = null; // načtená původní účtenka
 
-// Výchozí volba „zápočet“ se vrátí vždy při otevření – dřívější omyl (dvě
-// nezávislé platby zadané jako výměna) se tak nemůže zopakovat jen proto,
-// že admin zapomene přepnout zpátky z předchozího otevření.
+// Nic není předvolené – admin musí aktivně vybrat, co se doopravdy stalo
+// (dřívější omyl byl právě v tom, že se bez přemýšlení použil výchozí zápočet
+// i na dvě nezávislé platby). Dokud nevybere, obsah zůstává skrytý.
 function prepnoutTypVymeny() {
-  const samostatne = document.querySelector('input[name="vymenaTyp"]:checked').value === 'samostatne';
-  document.getElementById('vymenaSamostatneInfo').hidden = !samostatne;
-  document.getElementById('vymenaZapocetObsah').hidden = samostatne;
-  document.getElementById('vymenaUlozitBtn').hidden = samostatne;
+  const zvoleny = document.querySelector('input[name="vymenaTyp"]:checked');
+  const typ = zvoleny ? zvoleny.value : null;
+  document.getElementById('vymenaVyberHint').hidden = !!typ;
+  document.getElementById('vymenaSamostatneInfo').hidden = typ !== 'samostatne';
+  document.getElementById('vymenaZapocetObsah').hidden = typ !== 'zapocet';
+  document.getElementById('vymenaUlozitBtn').hidden = typ !== 'zapocet';
 }
 function otevritVymenu() {
   vymenaPuvodni = null;
@@ -8808,7 +8811,7 @@ function otevritVymenu() {
   document.getElementById('vymenaPlatba').value = '';
   document.getElementById('vymenaKontakt').value = 'osobni';
   ['vymenaMsg','vymenaVracene','vymenaNove','vymenaEanMsg'].forEach(id => { document.getElementById(id).innerHTML = ''; });
-  document.querySelector('input[name="vymenaTyp"][value="zapocet"]').checked = true;
+  document.querySelectorAll('input[name="vymenaTyp"]').forEach(r => { r.checked = false; });
   prepnoutTypVymeny();
   prepocitatVymenu();
   openModal('modalVymena');
@@ -8919,6 +8922,8 @@ function prepocitatVymenu() {
 async function ulozitVymenu() {
   const msg = document.getElementById('vymenaMsg');
   const chyba = t => { msg.innerHTML = `<div class="error-msg">${escH(t)}</div>`; msg.scrollIntoView({ block: 'nearest' }); };
+  const zvolenyTyp = document.querySelector('input[name="vymenaTyp"]:checked');
+  if (!zvolenyTyp || zvolenyTyp.value !== 'zapocet') return chyba('Nejdřív vyberte, co se doopravdy stalo.');
   if (!vymenaPuvodni) return chyba('Načtěte původní účtenku.');
   const vracene = vybraneVraceneVymena().map(({ zaplaceno, ...x }) => x);
   if (!vracene.length) return chyba('Zaškrtněte, co zákazník vrací.');
@@ -8928,6 +8933,16 @@ async function ulozitVymenu() {
   if (!(zapocet >= 0) || document.getElementById('vymenaZapocet').value === '') return chyba('Zadejte hodnotu vráceného zboží.');
   const platba = document.getElementById('vymenaPlatba').value;
   if (!document.getElementById('vymenaPlatbaSkupina').hidden && !platba) return chyba(document.getElementById('vymenaPlatbaPopis').textContent + ' – vyberte.');
+
+  const noveCelkem = nove.reduce((s, x) => s + x.pocet * x.cena, 0);
+  const rozdil = Math.round((noveCelkem - zapocet) * 100) / 100;
+  const kc = n => Number(n).toLocaleString('cs-CZ') + ' Kč';
+  let rekapitulace = `Zapsat výměnu?\n\nVrácené zboží: ${kc(zapocet)}\nNové zboží: ${kc(noveCelkem)}\n`;
+  if (rozdil > 0) rekapitulace += `Zákazník doplácí: ${kc(rozdil)} (${platbaLabel(platba)})\n`;
+  else if (rozdil < 0) rekapitulace += `Vracíme zákazníkovi: ${kc(Math.abs(rozdil))} (${platbaLabel(platba)})\n`;
+  else rekapitulace += 'Stejná cena – žádné peníze.\n';
+  if (!confirm(rekapitulace)) return;
+
   const btn = document.getElementById('vymenaUlozitBtn');
   btn.disabled = true;
   try {
