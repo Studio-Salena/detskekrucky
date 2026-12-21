@@ -103,6 +103,30 @@ test('PostgreSQL: zrušení zápočtu výměny – dvě nezávislé platby míst
     const k = hotovostVPokladne(692, prodeje, vratky);
     assert.deepEqual([k.vracenoHotove, k.vymenyZapocet, k.vPokladne], [0, 0, 692], 'kartou vrácené peníze ani informativní vazba nesnižují hotovost v pokladně');
 
+    // ── EET zámek (eetZamek.jeZamceny): doklady z data pod zámkem jde opravit jen navázaným
+    //    záznamem, ne destruktivně - tahle oprava přepisuje částky přímo, takže musí být blokovaná ──
+    const puvodni2 = (await pool.query(`INSERT INTO prodejna_prodeje (platba, polozky, celkem, mezisoucet, sleva)
+      VALUES ('hotovost', $1, 500, 500, 0) RETURNING id`,
+      [JSON.stringify([{ produkt_id: 1, nazev: 'Sněhule SNOWY B', velikost: '26', pocet: 1, cena: 500 }])])).rows[0].id;
+    r = await zavolat('post', '/vymeny', {
+      prodej_id: puvodni2, vracene: [{ produkt_id: 1, nazev: 'Sněhule SNOWY B', velikost: '26', pocet: 1, cena: 500 }],
+      nove: [{ produkt_id: 2, nazev: 'Jiná bota', velikost: '26', pocet: 1, cena: 100 }], zapocet: 500, platba: 'hotovost'
+    });
+    assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+    const vratka2Id = r.body.vratka.id;
+    const puvodniZamek = process.env.EET_ZAMEK_OD;
+    process.env.EET_ZAMEK_OD = '2020-01-01';
+    try {
+      r = await zavolat('post', '/vymeny/:vratka_id/zrusit-zapocet', { index: 0, cena: 500, platba: 'hotovost', zpusob_vraceni: 'hotovost' }, { vratka_id: String(vratka2Id) });
+      assert.equal(r.statusCode, 409, JSON.stringify(r.body));
+      assert.equal(r.body.chyba, require('../lib/eetZamek').CHYBA_ZAMKU);
+    } finally {
+      if (puvodniZamek === undefined) delete process.env.EET_ZAMEK_OD; else process.env.EET_ZAMEK_OD = puvodniZamek;
+    }
+    // bez zámku projde normálně (ověří, že 409 výš byl kvůli zámku, ne kvůli jiné chybě)
+    r = await zavolat('post', '/vymeny/:vratka_id/zrusit-zapocet', { index: 0, cena: 500, platba: 'hotovost', zpusob_vraceni: 'hotovost' }, { vratka_id: String(vratka2Id) });
+    assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+
     // ── Ochrana proti duplicitní opravě: podruhé už není co rušit ──
     r = await zavolat('post', '/vymeny/:vratka_id/zrusit-zapocet', { index: 0, cena: 700, platba: 'karta', zpusob_vraceni: 'hotovost' }, { vratka_id: String(vratkaId) });
     assert.equal(r.statusCode, 409, JSON.stringify(r.body));
@@ -125,4 +149,16 @@ test('PostgreSQL: zrušení zápočtu výměny – dvě nezávislé platby míst
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);
     await admin.end();
   }
+});
+
+// Oprávnění administrátora: celý routes/prodejna.js je chráněný jedním
+// router.use(vyzadovatAdmina) na začátku souboru - nová route s tímhle testem
+// ověří, že zůstala ZA ním (bez DB, čistě ze zdrojového textu).
+test('POST /vymeny/:vratka_id/zrusit-zapocet je za router.use(vyzadovatAdmina) - chráněné admin heslem', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'prodejna.js'), 'utf8');
+  const adminIdx = src.indexOf('router.use(vyzadovatAdmina)');
+  const routeIdx = src.indexOf("router.post('/vymeny/:vratka_id/zrusit-zapocet'");
+  assert.ok(adminIdx >= 0, 'router.use(vyzadovatAdmina) nenalezeno');
+  assert.ok(routeIdx >= 0, 'nová route nenalezena');
+  assert.ok(adminIdx < routeIdx, 'nová route musí být definovaná AŽ ZA router.use(vyzadovatAdmina)');
 });

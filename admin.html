@@ -6948,6 +6948,8 @@ async function loadVratky() {
     <table><thead><tr><th>Č.</th><th>Datum</th><th>Z účtenky</th><th>Položky</th><th>Vráceno</th><th>Jak</th><th>Důvod</th><th>Na sklad</th><th></th></tr></thead>
     <tbody>${vratkyData.map(v=>{
       const vymena = !!v.vymena_prodej_id;
+      const prodejVymeny = vymena ? prodejnaData.find(x => x.id === v.vymena_prodej_id) : null;
+      const maZapocet = !!(prodejVymeny && Number(prodejVymeny.vymena_castka) > 0);
       const castka = Number(v.castka) > 0 ? '−'+Number(v.castka).toLocaleString('cs-CZ')+' Kč' : '0 Kč';
       const jak = vymena
         ? `🔄 výměna za účtenku <strong>#${Number(v.vymena_prodej_id)}</strong><div style="font-size:0.75rem;color:var(--text-light)">zboží za ${Number(v.hodnota_zbozi||0).toLocaleString('cs-CZ')} Kč${Number(v.castka)>0?' · rozdíl '+escH(ZPUSOB_VRACENI[v.zpusob_vraceni]||''):''}</div>`
@@ -6961,7 +6963,9 @@ async function loadVratky() {
       <td>${jak}</td>
       <td>${escH(v.duvod)||'—'}</td>
       <td>${v.vraceno_na_sklad ? '✅' : '—'}</td>
-      <td>${v.objednavka_id ? `<button class="btn btn-outline btn-sm" title="Vrátit kredit z poukazu / karty, kterým se objednávka platila u pultu" onclick="otevritKreditVratky(${Number(v.id)})">↩️ Kredit na poukaz</button> ` : ''}${vymena ? `<button class="btn btn-outline btn-sm" title="Opravit cenu položky na nové účtence #${Number(v.vymena_prodej_id)} (např. zapomenutá cena na pokladně)" onclick="opravitCenuPolozky(${Number(v.id)})">✏️ cena #${Number(v.vymena_prodej_id)}</button>` : `<button class="btn btn-outline btn-sm" title="Zákazník si místo peněz vzal jiné zboží – zapsat dodatečně jako výměnu" onclick="prevestNaVymenu(${Number(v.id)})">🔄 Byla to výměna</button>`}</td>
+      <td>${v.objednavka_id ? `<button class="btn btn-outline btn-sm" title="Vrátit kredit z poukazu / karty, kterým se objednávka platila u pultu" onclick="otevritKreditVratky(${Number(v.id)})">↩️ Kredit na poukaz</button> ` : ''}${!vymena ? `<button class="btn btn-outline btn-sm" title="Zákazník si místo peněz vzal jiné zboží – zapsat dodatečně jako výměnu" onclick="prevestNaVymenu(${Number(v.id)})">🔄 Byla to výměna</button>`
+        : maZapocet ? `<button class="btn btn-outline btn-sm" title="Výměna byla ve skutečnosti dvě nezávislé platby (ne zápočet zboží) – zapsat je samostatně" onclick="opravitNaSamostatnyProdej(${Number(v.id)})">🔧 Opravit na samostatnou vratku a prodej</button>`
+        : `<button class="btn btn-outline btn-sm" title="Opravit cenu položky na nové účtence #${Number(v.vymena_prodej_id)} (např. zapomenutá cena na pokladně)" onclick="opravitCenuPolozky(${Number(v.id)})">✏️ cena #${Number(v.vymena_prodej_id)}</button>`}</td>
     </tr>`;}).join('')}</tbody></table>`;
 }
 
@@ -7077,6 +7081,65 @@ async function opravitCenuPolozky(vratkaId) {
     const data = await res.json().catch(()=>({}));
     if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
     alert(`Hotovo. Účtenka #${p.id} má nové celkem ${Number(data.celkem).toLocaleString('cs-CZ')} Kč.`);
+    loadVratky(); loadProdejna(); loadPrehled();
+  } catch(e) { alert('Chyba spojení – nic se nezměnilo.'); }
+}
+
+// Oprava dřív zadané výměny, která ve skutečnosti byla dvě NEZÁVISLÉ platby (ne
+// zápočet hodnoty zboží) - POST /api/prodejna/vymeny/:vratka_id/zrusit-zapocet.
+// Nic se nebere natvrdo: cena, aktuální stav i ID dokladů se čtou z načtených dat;
+// před odesláním se ukáže původní i nový stav ke kontrole.
+async function opravitNaSamostatnyProdej(vratkaId) {
+  const v = vratkyData.find(x => x.id === vratkaId);
+  if (!v || !v.vymena_prodej_id) return;
+  const p = prodejnaData.find(x => x.id === v.vymena_prodej_id);
+  if (!p) { alert(`Účtenka #${v.vymena_prodej_id} nebyla mezi prodeji nalezena.`); return; }
+  if (!(Number(p.vymena_castka) > 0)) { alert(`Účtenka #${p.id} už nemá žádný zápočet ke zrušení.`); return; }
+  const polozky = Array.isArray(p.polozky) ? p.polozky : [];
+  if (!polozky.length) { alert(`Účtenka #${p.id} nemá žádné položky.`); return; }
+  let index = 0;
+  if (polozky.length > 1) {
+    const seznam = polozky.map((x, i) => `${i + 1}) ${x.nazev} vel.${x.velikost} x${x.pocet} – ${Number(x.cena).toLocaleString('cs-CZ')} Kč`).join('\n');
+    const zadano = prompt(`Účtenka #${p.id} má víc položek – napište číslo té, které má skutečnou cenu:\n\n${seznam}`);
+    if (zadano === null) return;
+    index = parseInt(zadano, 10) - 1;
+    if (!(index >= 0 && index < polozky.length)) { alert('Neplatné číslo položky.'); return; }
+  }
+  const polozka = polozky[index];
+
+  const zadanaCena = prompt(`Skutečná cena položky (${polozka.nazev} vel.${polozka.velikost}) na účtence #${p.id}:\nNyní v zápočtu ${Number(polozka.cena).toLocaleString('cs-CZ')} Kč. Skutečná cena (Kč):`);
+  if (zadanaCena === null) return;
+  const cena = Number(String(zadanaCena).replace(',', '.'));
+  if (!Number.isFinite(cena) || cena < 0) { alert('Neplatná cena.'); return; }
+
+  const platba = (prompt(`Jak zákazník opravdu zaplatil novou účtenku #${p.id}? Napište: hotovost, karta nebo qr.`, 'hotovost') || '').trim().toLowerCase();
+  if (!['hotovost', 'karta', 'qr'].includes(platba)) { alert('Zadejte hotovost, karta nebo qr.'); return; }
+
+  const zpusobVraceniDefault = ['hotovost', 'karta', 'qr', 'prevod'].includes(v.zpusob_vraceni) ? v.zpusob_vraceni : 'hotovost';
+  const zpusobVraceni = (prompt(`Jak byly u vratky #${v.id} opravdu vráceny peníze (${Number(v.castka).toLocaleString('cs-CZ')} Kč)? Napište: hotovost, karta, qr nebo prevod.`, zpusobVraceniDefault) || '').trim().toLowerCase();
+  if (!['hotovost', 'karta', 'qr', 'prevod'].includes(zpusobVraceni)) { alert('Zadejte hotovost, karta, qr nebo prevod.'); return; }
+
+  const sleva = Number(p.sleva) || 0;
+  const novyMezisoucet = polozky.reduce((s, x, i) => s + Number(x.pocet) * Number(i === index ? cena : x.cena), 0);
+  const noveCelkem = Math.round((novyMezisoucet - sleva) * 100) / 100;
+  if (noveCelkem < 0) { alert('Nová cena je nižší než sleva na účtence – nejdřív opravte slevu.'); return; }
+
+  const text = `Opravit na dvě nezávislé platby?\n\n` +
+    `PŮVODNĚ (zápočet):\n` +
+    `• Účtenka #${p.id}: celkem ${Number(p.celkem).toLocaleString('cs-CZ')} Kč, zápočet ${Number(p.vymena_castka).toLocaleString('cs-CZ')} Kč, platba „${platbaLabel(p.platba)}“\n` +
+    `• Vratka #${v.id}: ${Number(v.castka).toLocaleString('cs-CZ')} Kč, způsob „${ZPUSOB_VRACENI[v.zpusob_vraceni] || v.zpusob_vraceni || 'neuvedeno'}“\n\n` +
+    `NOVĚ (bez zápočtu):\n` +
+    `• Účtenka #${p.id}: celkem ${noveCelkem.toLocaleString('cs-CZ')} Kč, platba „${platbaLabel(platba)}“\n` +
+    `• Vratka #${v.id}: ${Number(v.castka).toLocaleString('cs-CZ')} Kč, způsob „${ZPUSOB_VRACENI[zpusobVraceni] || zpusobVraceni}“\n\n` +
+    `Odkaz na výměnu zůstane u vratky jen informativně, do tržeb a uzávěrky půjdou obě částky samostatně.`;
+  if (!confirm(text)) return;
+
+  try {
+    const res = await adminFetch(API+'/prodejna/vymeny/'+v.id+'/zrusit-zapocet', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ index, cena, platba, zpusob_vraceni: zpusobVraceni }) });
+    const data = await res.json().catch(()=>({}));
+    if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
+    alert(`Hotovo. Účtenka #${p.id}: ${Number(data.prodej.celkem).toLocaleString('cs-CZ')} Kč (${platbaLabel(data.prodej.platba)}). Vratka #${v.id}: ${Number(data.vratka.castka).toLocaleString('cs-CZ')} Kč (${ZPUSOB_VRACENI[data.vratka.zpusob_vraceni] || data.vratka.zpusob_vraceni}).`);
     loadVratky(); loadProdejna(); loadPrehled();
   } catch(e) { alert('Chyba spojení – nic se nezměnilo.'); }
 }
