@@ -156,6 +156,38 @@ test('PostgreSQL: zrušení zápočtu výměny – dvě nezávislé platby míst
     const vraceniSoubeh = await q("SELECT typ FROM platby WHERE zdroj_typ='vratka' AND zdroj_id=$1 ORDER BY id", [vratka3Id]);
     assert.deepEqual(vraceniSoubeh.map(x => x.typ), ['vraceni', 'storno_vraceni', 'vraceni'], 'oprava evidence proběhla jen jednou, i při souběhu');
 
+    // ── Ověření skutečného limitu PŮVODNÍ účtenky (ne té nové se zápočtem): mezitím,
+    //    co byla výměna zadaná jako zápočet, přišla NEZÁVISLE na jiné položce téže
+    //    účtenky další vratka penězi - takže na opravu zápočtu už nezbývá tolik, kolik
+    //    vratka při svém vzniku čerpala. Oprava musí tohle poznat a odmítnout (409),
+    //    ne slepě přepsat zpusob_vraceni, jako by částka pořád seděla. ──
+    const puvodni4 = (await pool.query(`INSERT INTO prodejna_prodeje (platba, polozky, celkem, mezisoucet, sleva)
+      VALUES ('hotovost', $1, 300, 300, 0) RETURNING id`,
+      [JSON.stringify([{ produkt_id: 1, nazev: 'Limit bota', velikost: '26', pocet: 1, cena: 300 }])])).rows[0].id;
+    r = await zavolat('post', '/vymeny', {
+      prodej_id: puvodni4, vracene: [{ produkt_id: 1, nazev: 'Limit bota', velikost: '26', pocet: 1, cena: 300 }],
+      nove: [{ produkt_id: 2, nazev: 'Jiná bota', velikost: '26', pocet: 1, cena: 50 }], zapocet: 300, platba: 'hotovost'
+    });
+    assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+    const vratka4Id = r.body.vratka.id;
+    assert.equal(Number(r.body.vratka.castka), 250, 'vrácený rozdíl 250 Kč (300 - 50)');
+    // Nezávisle vznikne další vratka penězi na STEJNOU původní účtenku (jiná položka,
+    // reálně třeba reklamace) - vyčerpá většinu zbylého prostoru 300 Kč.
+    await pool.query(`INSERT INTO vratky (prodej_id, polozky, castka, duvod, zpusob_vraceni) VALUES ($1, $2, 80, 'jiná vratka', 'hotovost')`,
+      [puvodni4, JSON.stringify([{ produkt_id: 1, nazev: 'Limit bota', velikost: '26', pocet: 1, cena: 80 }])]);
+    // Bez téhle vratky (ta se při kontrole na chvíli vynuluje) zbývá na #puvodni4 už jen
+    // 300 - 80 (ta druhá vratka) = 220 Kč - 250 Kč se tam nevejde.
+    r = await zavolat('post', '/vymeny/:vratka_id/zrusit-zapocet', { index: 0, cena: 350, platba: 'hotovost', zpusob_vraceni: 'karta' }, { vratka_id: String(vratka4Id) });
+    assert.equal(r.statusCode, 409, JSON.stringify(r.body));
+    assert.match(r.body.chyba, /nejvýš 220 Kč/);
+    // Nic se nezapsalo ani nezůstalo rozsypané: vymena_castka pořád 50 (zápočet žije dál),
+    // castka vratky pořád 250 (dočasná nula z kontroly se vrátila), žádná nová evidence.
+    const zapocetProdejId = (await q('SELECT vymena_prodej_id FROM vratky WHERE id=$1', [vratka4Id]))[0].vymena_prodej_id;
+    assert.equal(Number((await q('SELECT vymena_castka, celkem FROM prodejna_prodeje WHERE id=$1', [zapocetProdejId]))[0].vymena_castka), 50, 'zápočet 50 Kč zůstal nedotčen po odmítnuté opravě');
+    assert.equal(Number((await q('SELECT castka FROM vratky WHERE id=$1', [vratka4Id]))[0].castka), 250, 'castka vratky se po odmítnutí vrátila na původních 250 Kč, ne na dočasnou nulu');
+    const opravy4 = await q('SELECT COUNT(*)::int n FROM prodejna_opravy WHERE vratka_id=$1', [vratka4Id]);
+    assert.equal(opravy4[0].n, 0, 'odmítnutá kontrola nic nezapsala do historie oprav');
+
     // ── Neexistující vratka / vratka bez výměny ──
     r = await zavolat('post', '/vymeny/:vratka_id/zrusit-zapocet', { index: 0, cena: 1, platba: 'hotovost', zpusob_vraceni: 'hotovost' }, { vratka_id: '999999' });
     assert.equal(r.statusCode, 404);
