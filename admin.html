@@ -2045,6 +2045,40 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
   </div>
 </div>
 
+<div class="modal-overlay" id="modalOdpojitVazbu">
+  <div class="modal" style="max-width:600px">
+    <h3>🔓 Opravit a odpojit vazbu výměny</h3>
+    <div id="odpPopis" style="font-size:0.85rem;color:var(--text-light);margin-bottom:12px"></div>
+    <div id="odpMsg" role="status" aria-live="polite"></div>
+    <div class="form-group" id="odpIndexSkupina" hidden>
+      <label for="odpIndex">Položka se skutečnou cenou</label>
+      <select id="odpIndex" onchange="prepocitatOdpojeniVazby()"></select>
+    </div>
+    <div class="promo-uprava" style="grid-template-columns:1fr 1fr">
+      <div class="form-group" style="margin:0"><label for="odpCena">Skutečná cena položky na účtence (Kč)</label><input type="number" id="odpCena" min="0" step="0.01" oninput="prepocitatOdpojeniVazby()"></div>
+      <div class="form-group" style="margin:0"><label for="odpPlatba">Účtenka – skutečná úhrada</label>
+        <select id="odpPlatba" onchange="prepocitatOdpojeniVazby()">
+          <option value="hotovost">💵 Hotovost</option>
+          <option value="karta">💳 Karta</option>
+          <option value="qr">📱 QR</option>
+        </select></div>
+      <div class="form-group" style="margin:0"><label for="odpCastka">Vratka – skutečná vrácená částka (Kč)</label><input type="number" id="odpCastka" min="0" step="0.01" oninput="prepocitatOdpojeniVazby()"></div>
+      <div class="form-group" style="margin:0"><label for="odpZpusobVraceni">Vratka – jak se doopravdy vrátily peníze</label>
+        <select id="odpZpusobVraceni" onchange="prepocitatOdpojeniVazby()">
+          <option value="hotovost">💵 Hotovost</option>
+          <option value="karta">💳 Karta</option>
+          <option value="qr">📱 QR</option>
+          <option value="prevod">🏦 Převodem</option>
+        </select></div>
+    </div>
+    <div id="odpNahled" style="margin:12px 0;font-size:0.85rem;background:var(--cream);border-radius:10px;padding:10px 12px"></div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal('modalOdpojitVazbu')">Zrušit</button>
+      <button class="btn btn-primary" id="odpUlozitBtn" onclick="potvrditOdpojeniVazby()">Uložit a odpojit</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modalNahratKartu">
   <div class="modal" style="max-width:480px">
     <h3>💳 Nabít dárkovou kartu <span id="nkCislo"></span></h3>
@@ -7020,7 +7054,7 @@ async function loadVratky() {
       <td>${v.vraceno_na_sklad ? '✅' : '—'}</td>
       <td>${v.objednavka_id ? `<button class="btn btn-outline btn-sm" title="Vrátit kredit z poukazu / karty, kterým se objednávka platila u pultu" onclick="otevritKreditVratky(${Number(v.id)})">↩️ Kredit na poukaz</button> ` : ''}${!vymena ? `<button class="btn btn-outline btn-sm" title="Zákazník si místo peněz vzal jiné zboží – zapsat dodatečně jako výměnu" onclick="prevestNaVymenu(${Number(v.id)})">🔄 Byla to výměna</button>`
         : maZapocet ? `<button class="btn btn-outline btn-sm" title="Výměna byla ve skutečnosti dvě nezávislé platby (ne zápočet zboží) – zapsat je samostatně" onclick="otevritOpravuZapoctu(${Number(v.id)})">🔧 Opravit na samostatnou vratku a prodej</button>`
-        : `<button class="btn btn-outline btn-sm" title="Opravit cenu položky na nové účtence #${Number(v.vymena_prodej_id)} (např. zapomenutá cena na pokladně)" onclick="opravitCenuPolozky(${Number(v.id)})">✏️ cena #${Number(v.vymena_prodej_id)}</button>`}</td>
+        : `<button class="btn btn-outline btn-sm" title="Opravit cenu položky na nové účtence #${Number(v.vymena_prodej_id)} (např. zapomenutá cena na pokladně)" onclick="opravitCenuPolozky(${Number(v.id)})">✏️ cena #${Number(v.vymena_prodej_id)}</button> <button class="btn btn-outline btn-sm" title="Zápočet byl už zrušen, ale odkaz na výměnu zůstal a částky nesedí – doplnit skutečné částky obou dokladů a odkaz úplně odpojit" onclick="otevritOdpojeniVazby(${Number(v.id)})">🔓 Odpojit vazbu</button>`}</td>
     </tr>`;}).join('')}</tbody></table>`;
 }
 
@@ -7219,6 +7253,98 @@ async function potvrditOpravuZapoctu() {
     if (!res.ok) { msg.innerHTML = `<div class="error-msg">${escH(data.chyba || 'Opravu se nepodařilo uložit.')}</div>`; return; }
     closeModal('modalOpravitZapocet');
     alert(`Hotovo. Účtenka #${data.prodej.id}: ${kcFmt(data.prodej.celkem)} (${platbaLabel(data.prodej.platba)}). Vratka #${data.vratka.id}: ${kcFmt(data.vratka.castka)} (${ZPUSOB_VRACENI[data.vratka.zpusob_vraceni] || data.vratka.zpusob_vraceni}).`);
+    loadVratky(); loadProdejna(); loadPrehled();
+  } catch (e) {
+    msg.innerHTML = '<div class="error-msg">Chyba spojení – nic se nezměnilo.</div>';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Druhá oprava TÉHOŽ omylu, až PO zrušení zápočtu (zrusit-zapocet už proběhlo,
+// vymena_castka je 0) - odkaz na výměnu ale zůstal a do formuláře se předtím
+// zapsaly špatné částky u obou dokladů. Doplní skutečnou cenu položky i vrácenou
+// částku a odkaz úplně odpojí (vymena_prodej_id → NULL) - POST
+// /api/prodejna/vymeny/:vratka_id/odpojit. Stejný princip jako u opravy zápočtu:
+// žádný prompt, náhled obou dokladů se přepočítává živě ze čtených dat.
+let odpStavVazby = null; // { vratkaId, prodejId }
+
+function otevritOdpojeniVazby(vratkaId) {
+  const v = vratkyData.find(x => x.id === vratkaId);
+  if (!v || !v.vymena_prodej_id) return;
+  const p = prodejnaData.find(x => x.id === v.vymena_prodej_id);
+  if (!p) { alert(`Účtenka #${v.vymena_prodej_id} nebyla mezi prodeji nalezena.`); return; }
+  if (Number(p.vymena_castka) > 0) { alert(`Účtenka #${p.id} má ještě nevyřešený zápočet – nejdřív použijte „Opravit na samostatnou vratku a prodej“.`); return; }
+  const polozky = Array.isArray(p.polozky) ? p.polozky : [];
+  if (!polozky.length) { alert(`Účtenka #${p.id} nemá žádné položky.`); return; }
+  odpStavVazby = { vratkaId: v.id, prodejId: p.id };
+  document.getElementById('odpMsg').innerHTML = '';
+  document.getElementById('odpPopis').innerHTML = `Vratka #${v.id} (${kcFmt(v.castka)} ${escH(ZPUSOB_VRACENI[v.zpusob_vraceni]||'')}) je pořád odkazem spojená s účtenkou #${p.id} (${kcFmt(p.celkem)}), i když zápočet byl už zrušen. Doplňte skutečné částky obou dokladů – odkaz se po uložení úplně odpojí.`;
+  const indexSkupina = document.getElementById('odpIndexSkupina');
+  const indexSelect = document.getElementById('odpIndex');
+  if (polozky.length > 1) {
+    indexSelect.innerHTML = polozky.map((x, i) => `<option value="${i}">${escH(x.nazev)} vel.${escH(String(x.velikost))} x${x.pocet} – ${kcFmt(x.cena)}</option>`).join('');
+    indexSkupina.hidden = false;
+  } else {
+    indexSkupina.hidden = true;
+    indexSelect.innerHTML = '<option value="0"></option>';
+  }
+  document.getElementById('odpCena').value = Number(polozky[0].cena);
+  document.getElementById('odpPlatba').value = ['hotovost', 'karta', 'qr'].includes(p.platba) ? p.platba : 'hotovost';
+  document.getElementById('odpCastka').value = Number(v.castka) || 0;
+  document.getElementById('odpZpusobVraceni').value = ['hotovost', 'karta', 'qr', 'prevod'].includes(v.zpusob_vraceni) ? v.zpusob_vraceni : 'hotovost';
+  openModal('modalOdpojitVazbu');
+  prepocitatOdpojeniVazby();
+}
+
+function prepocitatOdpojeniVazby() {
+  const nahled = document.getElementById('odpNahled');
+  if (!odpStavVazby) return null;
+  const v = vratkyData.find(x => x.id === odpStavVazby.vratkaId);
+  const p = prodejnaData.find(x => x.id === odpStavVazby.prodejId);
+  if (!v || !p) return null;
+  const polozky = Array.isArray(p.polozky) ? p.polozky : [];
+  const index = polozky.length > 1 ? parseInt(document.getElementById('odpIndex').value, 10) : 0;
+  const cena = Number(document.getElementById('odpCena').value);
+  const platba = document.getElementById('odpPlatba').value;
+  const castka = Number(document.getElementById('odpCastka').value);
+  const zpusobVraceni = document.getElementById('odpZpusobVraceni').value;
+  if (!Number.isFinite(cena) || cena < 0 || document.getElementById('odpCena').value === '') {
+    nahled.innerHTML = '<div class="error-msg">Zadejte platnou cenu položky (0 nebo víc).</div>';
+    return null;
+  }
+  if (!Number.isFinite(castka) || castka < 0 || document.getElementById('odpCastka').value === '') {
+    nahled.innerHTML = '<div class="error-msg">Zadejte platnou vrácenou částku (0 nebo víc).</div>';
+    return null;
+  }
+  const sleva = Number(p.sleva) || 0;
+  const mezisoucet = polozky.reduce((s, x, i) => s + Number(x.pocet) * Number(i === index ? cena : x.cena), 0);
+  const celkem = Math.round((mezisoucet - sleva) * 100) / 100;
+  if (celkem < 0) {
+    nahled.innerHTML = '<div class="error-msg">Nová cena je nižší než sleva na účtence – nejdřív opravte slevu.</div>';
+    return null;
+  }
+  nahled.innerHTML = `<strong>Dva samostatné doklady po uložení (bez vzájemné vazby):</strong><br>
+    • Účtenka #${p.id}: ${kcFmt(celkem)} ${escH(platbaLabel(platba))}<br>
+    • Vratka #${v.id}: ${kcFmt(castka)} ${escH(ZPUSOB_VRACENI[zpusobVraceni] || zpusobVraceni)}<br>
+    <span style="color:var(--text-light)">Teď: účtenka ${kcFmt(p.celkem)} „${escH(platbaLabel(p.platba))}“, vratka ${kcFmt(v.castka)} „${escH(ZPUSOB_VRACENI[v.zpusob_vraceni]||v.zpusob_vraceni||'neuvedeno')}“, odkaz na výměnu #${Number(v.vymena_prodej_id)}.</span>`;
+  return { index, cena, platba, castka, zpusobVraceni, celkem };
+}
+
+async function potvrditOdpojeniVazby() {
+  const vysledek = prepocitatOdpojeniVazby();
+  if (!vysledek) return;
+  const { index, cena, castka, zpusobVraceni } = vysledek;
+  const btn = document.getElementById('odpUlozitBtn');
+  const msg = document.getElementById('odpMsg');
+  btn.disabled = true;
+  try {
+    const res = await adminFetch(API + '/prodejna/vymeny/' + odpStavVazby.vratkaId + '/odpojit', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index, cena, castka, zpusob_vraceni: zpusobVraceni }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { msg.innerHTML = `<div class="error-msg">${escH(data.chyba || 'Opravu se nepodařilo uložit.')}</div>`; return; }
+    closeModal('modalOdpojitVazbu');
+    alert(`Hotovo, bez vazby. Účtenka #${data.prodej.id}: ${kcFmt(data.prodej.celkem)} (${platbaLabel(data.prodej.platba)}). Vratka #${data.vratka.id}: ${kcFmt(data.vratka.castka)} (${ZPUSOB_VRACENI[data.vratka.zpusob_vraceni] || data.vratka.zpusob_vraceni}).`);
     loadVratky(); loadProdejna(); loadPrehled();
   } catch (e) {
     msg.innerHTML = '<div class="error-msg">Chyba spojení – nic se nezměnilo.</div>';
