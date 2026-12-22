@@ -7285,8 +7285,10 @@ function otevritOdpojeniVazby(vratkaId) {
   if (polozky.length > 1) {
     indexSelect.innerHTML = polozky.map((x, i) => `<option value="${i}">${escH(x.nazev)} vel.${escH(String(x.velikost))} x${x.pocet} – ${kcFmt(x.cena)}</option>`).join('');
     indexSkupina.hidden = false;
+    indexSkupina.style.display = '';
   } else {
     indexSkupina.hidden = true;
+    indexSkupina.style.display = 'none';
     indexSelect.innerHTML = '<option value="0"></option>';
   }
   document.getElementById('odpCena').value = Number(polozky[0].cena);
@@ -7334,13 +7336,13 @@ function prepocitatOdpojeniVazby() {
 async function potvrditOdpojeniVazby() {
   const vysledek = prepocitatOdpojeniVazby();
   if (!vysledek) return;
-  const { index, cena, castka, zpusobVraceni } = vysledek;
+  const { index, cena, platba, castka, zpusobVraceni } = vysledek;
   const btn = document.getElementById('odpUlozitBtn');
   const msg = document.getElementById('odpMsg');
   btn.disabled = true;
   try {
     const res = await adminFetch(API + '/prodejna/vymeny/' + odpStavVazby.vratkaId + '/odpojit', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ index, cena, castka, zpusob_vraceni: zpusobVraceni }) });
+      body: JSON.stringify({ index, cena, platba, castka, zpusob_vraceni: zpusobVraceni }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { msg.innerHTML = `<div class="error-msg">${escH(data.chyba || 'Opravu se nepodařilo uložit.')}</div>`; return; }
     closeModal('modalOdpojitVazbu');
