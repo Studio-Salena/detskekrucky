@@ -33,6 +33,22 @@ test('klíč nasazení nespustí nic jiného než web / backend / backend <sha>'
   assert.match(s, /\*\)\s*\n\s*echo "Neznámý příkaz nasazení" >&2; exit 2/);
 });
 
+test('zkouška obnovy nesmí nikdy mazat/přepsat dk_app ani databázi bez zkouska/test/kopie ve jméně', () => {
+  const s = cist('zkouska-obnovy.sh');
+  assert.match(s, /CIL" = "dk_app" \]; then echo/);
+  assert.match(s, /\(zkouska\|test\|kopie\)/);
+  assert.match(s, /dropdb --if-exists "\$CIL"/);
+});
+
+test('vzor zkušebního prostředí má EET, Fio a e-maily vypnuté', () => {
+  const env = cist('env-zkouska.priklad');
+  assert.match(env, /^EET_PROSTREDI=\s*$/m);
+  assert.match(env, /^EET_DOHLED_EMAIL=\s*$/m);
+  assert.match(env, /^FIO_SYNC_ZAPNUTO=false\s*$/m);
+  assert.match(env, /^RESEND_API_KEY=\s*$/m);
+  assert.match(env, /DATABASE_URL=.*dk_zkouska/);
+});
+
 test('v deploy/vps nejsou hesla ani klíče', () => {
   for (const f of fs.readdirSync(ADR)) {
     const obsah = cist(f);
