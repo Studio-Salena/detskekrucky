@@ -807,6 +807,11 @@ router.delete('/vratky/:id', async (req, res) => {
 // Pojistka proti duplicitní opravě: vyžaduje vymena_castka > 0 (po první opravě je
 // 0, druhé volání se tedy samo odmítne). Sklad se nemění - zboží se fyzicky
 // přesunulo už při původním zápisu výměny, tahle oprava je čistě finanční/evidenční.
+// Limit PŮVODNÍ účtenky (vratka.prodej_id, odkud se vracelo zboží): vratka.castka se
+// touhle opravou neposouvá, jen dostane skutečný zpusob_vraceni, takže se ověřuje
+// proti stropu BEZ téhle vratky (lzeVratitPenez + její vlastní částka zpět) - selže,
+// jen když mezitím vznikla jiná vratka/platba, která skutečný prostor na #prodej_id
+// snížila pod tuhle částku.
 // Historie původního dokladu zůstává (prodejna_prodeje/vratky se jen aktualizují,
 // smazání zakázáno jinde; původní hodnoty jdou navíc do prodejna_opravy).
 router.post('/vymeny/:vratka_id/zrusit-zapocet', async (req, res) => {
@@ -839,6 +844,23 @@ router.post('/vymeny/:vratka_id/zrusit-zapocet', async (req, res) => {
     if (eetZamek.jeZamceny(prodej.vytvoreno) || eetZamek.jeZamceny(vratka.vytvoreno)
       || await evidence.maUdalostEet(client, 'prodej', prodej.id) || await evidence.maUdalostEet(client, 'vratka', vratka.id)) {
       await client.query('ROLLBACK'); return res.status(409).json({ chyba: eetZamek.CHYBA_ZAMKU });
+    }
+    // Skutečný strop PŮVODNÍ účtenky (vratka.prodej_id, odkud se vracelo zboží - ne ta
+    // nová se zápočtem): tahle oprava sama částku vratky neposouvá, jen jí dá skutečný
+    // způsob vrácení. lzeVratitPenez ale (u evidence i u starého dokladu bez evidence)
+    // počítá tuhle vratku jako už vrácenou, a výsledek navíc ořízne na nulu (Math.max) -
+    // takže "vrátit zpět vlastní částku" by se nedalo spolehlivě odečíst zpátky, kdyby
+    // byl strop mezitím (jinou vratkou/platbou na #403) překročený. Místo dopočítávání
+    // se tahle vratka na chvíli (v zamčené transakci, nikdo zvenčí neuvidí) vynuluje,
+    // lzeVratitPenez tak spočítá skutečný strop BEZ ní, a hned potom se castka vrátí -
+    // ve finálním UPDATE níž, i když kontrola projde.
+    if (Number(vratka.castka) > 0 && ['hotovost', 'karta', 'qr', 'prevod'].includes(zpusobVraceni) && vratka.prodej_id) {
+      await client.query('UPDATE vratky SET castka = 0 WHERE id = $1', [vratkaId]);
+      const lze = await lzeVratitPenez(client, { prodejId: vratka.prodej_id });
+      if (lze != null && Number(vratka.castka) > lze) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ chyba: `Penězi jde na účtenku #${vratka.prodej_id} vrátit nejvýš ${lze} Kč (mezitím se z ní vrátilo víc, než když vratka #${vratkaId} vznikla).` });
+      }
     }
     const polozky = Array.isArray(prodej.polozky) ? prodej.polozky.slice() : [];
     if (!polozky[index]) { await client.query('ROLLBACK'); return res.status(400).json({ chyba: 'Položka s tímto indexem neexistuje.' }); }
@@ -881,7 +903,7 @@ router.post('/vymeny/:vratka_id/zrusit-zapocet', async (req, res) => {
       [prodej.id, JSON.stringify(polozky), mezisoucet, celkem, platba]
     )).rows[0];
     const novaVratka = (await client.query(
-      'UPDATE vratky SET zpusob_vraceni = $2 WHERE id = $1 RETURNING *', [vratkaId, zpusobVraceni]
+      'UPDATE vratky SET zpusob_vraceni = $2, castka = $3 WHERE id = $1 RETURNING *', [vratkaId, zpusobVraceni, Number(vratka.castka)]
     )).rows[0];
 
     await client.query('INSERT INTO prodejna_opravy (prodej_id, vratka_id, popis, puvodni) VALUES ($1,$2,$3,$4)', [
