@@ -81,6 +81,7 @@ Web a e-shop pro obchod s barefoot obuví pro děti (majitelka: Monika Škarpich
 
 ## Konvence
 
+- Komunikace s asistentem (Claude) vždy česky
 - Ája (vývojářka) je uvedená v patičce webu jako tvůrce stránek – neodstraňovat
 - Git příkazy zadávat jednotlivě (uživatel je na PowerShellu, preferuje krokovat postupně)
 - Postup: implementace → testy → ukázat → commit → nasadit (push) až na pokyn „nasaď“
