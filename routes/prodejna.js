@@ -547,14 +547,20 @@ router.post('/vratky', async (req, res) => {
 
 // Kolik peněz jde ještě vrátit k účtence / objednávce. null = doklad bez evidence
 // plateb (vzniklý před ní) - tam se strop nehlídá, nic se nedopočítává.
-async function lzeVratitPenez(client, { prodejId, objednavkaId }) {
+// vyjmoutVratkuId: při opravě UŽ EXISTUJÍCÍ vratky (ne při vzniku nové) vyloučí jejím vlastní
+// dřívější vrácení ze součtu "už vráceno" - jinak by se vlastní částka této vratky počítala
+// jako překážka tomu, aby prošla oprava TÉTO SAMÉ vratky na jinou částku. U evidovaných dokladů
+// (platby) i starších bez evidence (vratky.castka) - obojí čte tahle jedna výjimka v SQL.
+async function lzeVratitPenez(client, { prodejId, objednavkaId, vyjmoutVratkuId }) {
   if (prodejId) {
+    const vyjmout = Number.isInteger(vyjmoutVratkuId) ? vyjmoutVratkuId : null;
     const r = (await client.query(`SELECT
         (SELECT COUNT(*) FROM platby WHERE zdroj_typ = 'prodej' AND zdroj_id = $1 AND typ = 'prijem') AS s_evidenci,
         (SELECT COALESCE(SUM(CASE typ WHEN 'prijem' THEN castka ELSE -castka END), 0) FROM platby
           WHERE zdroj_typ = 'prodej' AND zdroj_id = $1 AND typ IN ('prijem', 'storno_prijmu')) AS prijato,
         (SELECT COALESCE(SUM(CASE p.typ WHEN 'vraceni' THEN p.castka ELSE -p.castka END), 0) FROM platby p JOIN vratky v ON v.id = p.zdroj_id
-          WHERE p.zdroj_typ = 'vratka' AND p.typ IN ('vraceni', 'storno_vraceni') AND v.prodej_id = $1) AS vraceno`, [prodejId])).rows[0];
+          WHERE p.zdroj_typ = 'vratka' AND p.typ IN ('vraceni', 'storno_vraceni') AND v.prodej_id = $1
+          AND ($2::int IS NULL OR v.id <> $2)) AS vraceno`, [prodejId, vyjmout])).rows[0];
     if (Number(r.s_evidenci) === 0) {
       // účtenka placená jen poukazem (s evidencí kreditu) = penězi se nevrací nic
       const kreditem = (await client.query("SELECT 1 FROM kredit_pohyby WHERE zdroj_typ = 'prodej' AND zdroj_id = $1 AND typ = 'cerpani' LIMIT 1", [prodejId])).rows.length;
@@ -562,8 +568,9 @@ async function lzeVratitPenez(client, { prodejId, objednavkaId }) {
       // Účtenka z doby před evidencí: strop podle dokladu - penězi přišlo „celkem“, jen když
       // se platilo penězi (u poukazu nic, u doplatku jen doplatek), minus dřívější vratky
       const d = (await client.query(`SELECT pr.platba, pr.celkem,
-          (SELECT COALESCE(SUM(v.castka), 0) FROM vratky v WHERE v.prodej_id = pr.id AND COALESCE(v.zpusob_vraceni, '') <> 'vymena') AS vraceno
-        FROM prodejna_prodeje pr WHERE pr.id = $1`, [prodejId])).rows[0];
+          (SELECT COALESCE(SUM(v.castka), 0) FROM vratky v WHERE v.prodej_id = pr.id AND COALESCE(v.zpusob_vraceni, '') <> 'vymena'
+            AND ($2::int IS NULL OR v.id <> $2)) AS vraceno
+        FROM prodejna_prodeje pr WHERE pr.id = $1`, [prodejId, vyjmout])).rows[0];
       if (!d) return null;
       const penezi = ['hotovost', 'karta', 'qr', 'prevod'].includes(d.platba) ? Number(d.celkem) : 0;
       return Math.max(0, evidence.kc(penezi - Number(d.vraceno)));
@@ -847,16 +854,13 @@ router.post('/vymeny/:vratka_id/zrusit-zapocet', async (req, res) => {
     }
     // Skutečný strop PŮVODNÍ účtenky (vratka.prodej_id, odkud se vracelo zboží - ne ta
     // nová se zápočtem): tahle oprava sama částku vratky neposouvá, jen jí dá skutečný
-    // způsob vrácení. lzeVratitPenez ale (u evidence i u starého dokladu bez evidence)
-    // počítá tuhle vratku jako už vrácenou, a výsledek navíc ořízne na nulu (Math.max) -
-    // takže "vrátit zpět vlastní částku" by se nedalo spolehlivě odečíst zpátky, kdyby
-    // byl strop mezitím (jinou vratkou/platbou na #403) překročený. Místo dopočítávání
-    // se tahle vratka na chvíli (v zamčené transakci, nikdo zvenčí neuvidí) vynuluje,
-    // lzeVratitPenez tak spočítá skutečný strop BEZ ní, a hned potom se castka vrátí -
-    // ve finálním UPDATE níž, i když kontrola projde.
+    // způsob vrácení. lzeVratitPenez počítá "už vrácené" i z evidence plateb (platby,
+    // ne vratky.castka) - vlastní dřívější záznam téhle vratky je proto potřeba vyjmout
+    // přes vyjmoutVratkuId (ne dočasným vynulováním vratky.castka, to by u evidovaného
+    // dokladu vraceno vůbec neovlivnilo). Selže, jen když mezitím vznikla JINÁ vratka
+    // nebo platba, která skutečný prostor na #403 snížila pod tuhle částku.
     if (Number(vratka.castka) > 0 && ['hotovost', 'karta', 'qr', 'prevod'].includes(zpusobVraceni) && vratka.prodej_id) {
-      await client.query('UPDATE vratky SET castka = 0 WHERE id = $1', [vratkaId]);
-      const lze = await lzeVratitPenez(client, { prodejId: vratka.prodej_id });
+      const lze = await lzeVratitPenez(client, { prodejId: vratka.prodej_id, vyjmoutVratkuId: vratkaId });
       if (lze != null && Number(vratka.castka) > lze) {
         await client.query('ROLLBACK');
         return res.status(409).json({ chyba: `Penězi jde na účtenku #${vratka.prodej_id} vrátit nejvýš ${lze} Kč (mezitím se z ní vrátilo víc, než když vratka #${vratkaId} vznikla).` });
@@ -933,9 +937,9 @@ router.post('/vymeny/:vratka_id/zrusit-zapocet', async (req, res) => {
 //   - castka a zpusob_vraceni u vratky na skutečnou částku/způsob,
 //   - vymena_prodej_id na NULL - doklady přestávají být propojené i informativně.
 // Limit PŮVODNÍ účtenky (vratka.prodej_id, odkud se vracelo zboží) se ověřuje vůči
-// NOVÉ castka (ne vůči staré, už jednou schválené) - stejnou technikou dočasného
-// vynulování jako zrusit-zapocet, viz komentář tam. Sklad se nemění, historie
-// (prodejna_opravy) zůstává, EET zámek/událost na obou dokladech se hlídá stejně.
+// NOVÉ castka (ne vůči staré, už jednou schválené), stejným vyjmoutVratkuId jako
+// zrusit-zapocet, viz komentář tam. Sklad se nemění, historie (prodejna_opravy)
+// zůstává, EET zámek/událost na obou dokladech se hlídá stejně.
 router.post('/vymeny/:vratka_id/odpojit', async (req, res) => {
   const vratkaId = Number(req.params.vratka_id);
   const index = Number(req.body && req.body.index);
@@ -966,11 +970,10 @@ router.post('/vymeny/:vratka_id/odpojit', async (req, res) => {
       || await evidence.maUdalostEet(client, 'prodej', prodej.id) || await evidence.maUdalostEet(client, 'vratka', vratka.id)) {
       await client.query('ROLLBACK'); return res.status(409).json({ chyba: eetZamek.CHYBA_ZAMKU });
     }
-    // Limit PŮVODNÍ účtenky (vratka.prodej_id) vůči NOVÉ castka - dočasné vynulování
-    // téhle vratky, ať lzeVratitPenez spočítá skutečný strop bez ní (viz zrusit-zapocet).
+    // Limit PŮVODNÍ účtenky (vratka.prodej_id) vůči NOVÉ castka - vyjmoutVratkuId vyloučí
+    // vlastní dřívější záznam téhle vratky z "už vráceno" (viz zrusit-zapocet).
     if (Number(castka) > 0 && ['hotovost', 'karta', 'qr', 'prevod'].includes(zpusobVraceni) && vratka.prodej_id) {
-      await client.query('UPDATE vratky SET castka = 0 WHERE id = $1', [vratkaId]);
-      const lze = await lzeVratitPenez(client, { prodejId: vratka.prodej_id });
+      const lze = await lzeVratitPenez(client, { prodejId: vratka.prodej_id, vyjmoutVratkuId: vratkaId });
       if (lze != null && Number(castka) > lze) {
         await client.query('ROLLBACK');
         return res.status(409).json({ chyba: `Penězi jde na účtenku #${vratka.prodej_id} vrátit nejvýš ${lze} Kč (zadaná částka vratky #${vratkaId} by to přesáhla).` });
