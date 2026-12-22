@@ -997,10 +997,10 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
         <div id="vratkyTable"><div class="loading">Načítám...</div></div>
       </div>
       <div class="table-wrap" id="prodejnaServis" data-pohled="servis">
-        <div class="table-header"><h3>🛠️ Servisní nástroje – oprava výměn se zápočtem</h3>
+        <div class="table-header"><h3>🛠️ Servisní nástroje – dodatečné opravy vratek a výměn</h3>
           <button class="refresh-btn" onclick="loadVratky()">↻ Obnovit</button>
         </div>
-        <p class="report-pozn">Jen pro dodatečnou opravu chybně zadané výměny (zápočet, cena položky, osamostatnění vazby). Běžné vratky a výměny se zakládají na kartě Vratky.</p>
+        <p class="report-pozn">Jen pro dodatečnou opravu už zapsané vratky/výměny (zápočet, cena položky, osamostatnění vazby, dodatečné přeznačení na výměnu). Standardní zakládání vratek/výměn a vrácení kreditu na poukaz je na kartě Vratky.</p>
         <div id="servisniNastrojeTable"><div class="loading">Načítám...</div></div>
       </div>
     </div>
@@ -7061,30 +7061,34 @@ async function loadVratky() {
       <td>${jak}</td>
       <td>${escH(v.duvod)||'—'}</td>
       <td>${v.vraceno_na_sklad ? '✅' : '—'}</td>
-      <td>${v.objednavka_id ? `<button class="btn btn-outline btn-sm" title="Vrátit kredit z poukazu / karty, kterým se objednávka platila u pultu" onclick="otevritKreditVratky(${Number(v.id)})">↩️ Kredit na poukaz</button> ` : ''}${!vymena ? `<button class="btn btn-outline btn-sm" title="Zákazník si místo peněz vzal jiné zboží – zapsat dodatečně jako výměnu" onclick="prevestNaVymenu(${Number(v.id)})">🔄 Byla to výměna</button>` : ''}</td>
+      <td>${v.objednavka_id ? `<button class="btn btn-outline btn-sm" title="Vrátit kredit z poukazu / karty, kterým se objednávka platila u pultu" onclick="otevritKreditVratky(${Number(v.id)})">↩️ Kredit na poukaz</button>` : ''}</td>
     </tr>`;}).join('')}</tbody></table>`;
 
   vykreslitServisniNastroje();
 }
 
-// Servisní nástroje (karta Prodejna → Servisní nástroje): dodatečná oprava chybně zadané
-// výměny se zápočtem - stejná data jako běžný přehled vratek, jen omezená na vratky
-// navázané na výměnu (vymena_prodej_id) a přesunutá mimo běžný přehled.
+// Servisní nástroje (karta Prodejna → Servisní nástroje): dodatečná oprava už zapsané
+// vratky/výměny - stejná data jako běžný přehled vratek, přesunutá mimo něj. Standardní
+// zakládání vratek/výměn (+ Nová vratka, 🔄 Výměna) a oprávněné vrácení kreditu na poukaz
+// (↩️ Kredit na poukaz) zůstávají v běžném přehledu vratek beze změny.
 function vykreslitServisniNastroje() {
   const tbl = document.getElementById('servisniNastrojeTable');
   if (!tbl) return;
-  const kandidati = vratkyData.filter(v => v.vymena_prodej_id);
-  if (!kandidati.length) { tbl.innerHTML = '<div class="empty">Žádná výměna k opravě</div>'; return; }
+  if (!vratkyData.length) { tbl.innerHTML = '<div class="empty">Zatím žádné vratky</div>'; return; }
   tbl.innerHTML = `
-    <table><thead><tr><th>Vratka</th><th>Výměna za účtenku</th><th>Co to je</th><th></th></tr></thead>
-    <tbody>${kandidati.map(v => {
-      const prodejVymeny = prodejnaData.find(x => x.id === v.vymena_prodej_id);
+    <table><thead><tr><th>Vratka</th><th>Z účtenky/výměna</th><th>Co to je</th><th></th></tr></thead>
+    <tbody>${vratkyData.map(v => {
+      const vymena = !!v.vymena_prodej_id;
+      const prodejVymeny = vymena ? prodejnaData.find(x => x.id === v.vymena_prodej_id) : null;
       const maZapocet = !!(prodejVymeny && Number(prodejVymeny.vymena_castka) > 0);
-      const akce = maZapocet
+      const akce = !vymena
+        ? `<button class="btn btn-outline btn-sm" title="Zákazník si místo peněz vzal jiné zboží – zapsat dodatečně jako výměnu" onclick="prevestNaVymenu(${Number(v.id)})">🔄 Byla to výměna</button>`
+        : maZapocet
         ? `<button class="btn btn-outline btn-sm" title="Výměna byla ve skutečnosti dvě nezávislé platby (ne zápočet zboží) – zapsat je samostatně" onclick="otevritOpravuZapoctu(${Number(v.id)})">🔧 Opravit na samostatnou vratku a prodej</button>`
         : `<button class="btn btn-outline btn-sm" title="Opravit cenu položky na nové účtence #${Number(v.vymena_prodej_id)} (např. zapomenutá cena na pokladně)" onclick="opravitCenuPolozky(${Number(v.id)})">✏️ cena #${Number(v.vymena_prodej_id)}</button> <button class="btn btn-outline btn-sm" title="Zápočet byl už zrušen, ale odkaz na výměnu zůstal a částky nesedí – doplnit skutečné částky obou dokladů a odkaz úplně odpojit" onclick="otevritOdpojeniVazby(${Number(v.id)})">🔓 Odpojit vazbu</button>`;
-      return `<tr><td><strong>#${v.id}</strong> (${kcFmt(v.castka)})</td><td>#${Number(v.vymena_prodej_id)}${prodejVymeny ? ' ('+kcFmt(prodejVymeny.celkem)+')' : ''}</td>
-        <td>${maZapocet ? 'Zápočet ještě nezrušený' : 'Zápočet zrušený, vazba zůstala'}</td><td>${akce}</td></tr>`;
+      const zdroj = vymena ? `#${Number(v.vymena_prodej_id)}${prodejVymeny ? ' ('+kcFmt(prodejVymeny.celkem)+')' : ''}` : (v.prodej_id ? '#'+Number(v.prodej_id) : v.objednavka_id ? 'obj. #'+Number(v.objednavka_id) : '—');
+      const co = !vymena ? 'Běžná vratka (bez vazby na výměnu)' : maZapocet ? 'Zápočet ještě nezrušený' : 'Zápočet zrušený, vazba zůstala';
+      return `<tr><td><strong>#${v.id}</strong> (${kcFmt(v.castka)})</td><td>${zdroj}</td><td>${co}</td><td>${akce}</td></tr>`;
     }).join('')}</tbody></table>`;
 }
 
