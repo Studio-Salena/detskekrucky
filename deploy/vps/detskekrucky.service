@@ -1,0 +1,40 @@
+# Dětské krůčky – backend (Node/Express) na Forpsi VPS
+# Instalace: /etc/systemd/system/detskekrucky.service (postup: docs/stehovani-na-vps.md)
+#
+# Poslouchá jen na 127.0.0.1:3000, zvenku jde jen přes nginx (deploy/vps/nginx-detskekrucky.conf).
+# Hodnoty proměnných jsou jen v /etc/detskekrucky/env (600, root) – nikdy v repozitáři.
+[Unit]
+Description=Detske krucky - backend
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=detskekrucky
+Group=detskekrucky
+WorkingDirectory=/opt/detskekrucky/aktualni
+EnvironmentFile=/etc/detskekrucky/env
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3000
+ExecStart=/usr/bin/node index.js
+Restart=always
+RestartSec=5
+# Startovní migrace čekají až 30 s (lib/startServeru.js)
+TimeoutStartSec=90
+TimeoutStopSec=20
+
+# Omezení: backend nic nezapisuje na disk (fotky jdou do Cloudinary, data do PostgreSQL)
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

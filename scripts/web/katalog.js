@@ -16,7 +16,7 @@ const { VOLBY, KATEGORIE_BEZ_VLASTNOSTI } = require('../../lib/modely');
 const { SLUG } = require('../../lib/katalogExport');
 
 const WEB = 'https://www.detskekrucky.cz';
-const API = 'https://detskekrucky1.onrender.com/api';
+const API = 'https://api.detskekrucky.cz/api';
 const VERZE_FORMATU = 1;
 const KATEGORIE_V_MESICICH = ['capacky']; // stejně jako e-shop (KATALOG_MESICE)
 const MAX_POKLES = 0.2; // modelů v nabídce smí ubýt nejvýš 20 % proti minulému nasazení

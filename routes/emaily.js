@@ -390,7 +390,7 @@ async function odeslat_upozorneni_objednavky(objednavka) {
 async function odeslat_potvrzeni_rezervace(rezervace, slot) {
   const datum = new Date(slot.datum).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'long', year: 'numeric' });
   const cas = `${slot.cas_od.slice(0,5)} – ${slot.cas_do.slice(0,5)}`;
-  const zrusitUrl = `https://detskekrucky1.onrender.com/rezervace/zrusit/${rezervace.zrusovaci_token}`;
+  const zrusitUrl = `https://api.detskekrucky.cz/rezervace/zrusit/${rezervace.zrusovaci_token}`;
 
   await odeslatEmail({
     to: rezervace.email,
@@ -408,7 +408,7 @@ async function odeslat_potvrzeni_rezervace(rezervace, slot) {
 async function odeslat_potvrzeni_terminu(rezervace, slot) {
   const datum = new Date(slot.datum).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'long', year: 'numeric' });
   const cas = `${slot.cas_od.slice(0,5)} – ${slot.cas_do.slice(0,5)}`;
-  const zrusitUrl = `https://detskekrucky1.onrender.com/rezervace/zrusit/${rezervace.zrusovaci_token}`;
+  const zrusitUrl = `https://api.detskekrucky.cz/rezervace/zrusit/${rezervace.zrusovaci_token}`;
 
   await odeslatEmail({
     to: rezervace.email,

@@ -1,0 +1,55 @@
+# Nasazení backendu na Forpsi VPS (docs/stehovani-na-vps.md)
+#
+# ZATÍM JEN RUČNĚ (Actions → tento workflow → Run workflow). Dokud běží i Render, spouštějí
+# se oba backendy nad stejnou databází – kdyby startovaly po pushi současně, mohly by si
+# překážet startovní migrace. Po přestěhování (Render vypnutý) se sem přidá "push: main".
+#
+# Klíč smí na serveru spustit jen deploy/vps/nasazeni.sh (vynucený příkaz), ne shell.
+# Bez tajných údajů VPS_* se nic neprovede.
+name: Deploy backend to VPS
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Commit (SHA) k nasazení – prázdné = commit, ze kterého se workflow spouští'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+    steps:
+      - name: Check configuration
+        if: env.VPS_HOST == ''
+        run: |
+          echo "::error::Chybí tajné údaje VPS_HOST / VPS_SSH_KLIC / VPS_ZNAMY_HOST (Settings → Secrets → Actions)."
+          exit 1
+      - name: Deploy backend
+        env:
+          VPS_KLIC: ${{ secrets.VPS_SSH_KLIC }}
+          VPS_ZNAMY_HOST: ${{ secrets.VPS_ZNAMY_HOST }}
+          # Hodnota jde do proměnné, ne přímo do shellu; nasazeni.sh na serveru ji znovu ověří
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          sha="${COMMIT:-$GITHUB_SHA}"
+          if [[ ! "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then echo "::error::Neplatný commit"; exit 1; fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_KLIC" > ~/.ssh/vps
+          chmod 600 ~/.ssh/vps
+          printf '%s\n' "$VPS_ZNAMY_HOST" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/vps -o BatchMode=yes -o StrictHostKeyChecking=yes "dk-nasazeni@$VPS_HOST" "backend $sha"
+      - name: Check public API
+        # Dokud api.detskekrucky.cz vede na Render, ověří jen Render – před přepnutím DNS
+        # se VPS testuje přes /etc/hosts (docs/stehovani-na-vps.md, krok 5)
+        run: curl -fsS --max-time 20 https://api.detskekrucky.cz/ >/dev/null

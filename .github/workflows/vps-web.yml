@@ -1,0 +1,69 @@
+# Nasazení webu na Forpsi VPS (docs/stehovani-na-vps.md)
+#
+# Sestaví STEJNÝ čistý _site/ jako workflow GitHub Pages (static.yml – stejný skript, seznam
+# povolených souborů a kontroly) a pošle ho na VPS (deploy/vps/prevzit-web.sh, atomické
+# přepnutí, posledních 10 vydání na serveru). Odděleně od static.yml, aby workflow Pages
+# dál nemělo přístup k žádným tajným údajům.
+#
+# Na rozdíl od Pages nasazuje vždy (i bez změny obsahu): porovnání "jen při změně" se dělá
+# proti živému www, a to do přepnutí DNS vede na GitHub Pages, ne na VPS.
+# Bez tajných údajů VPS_* se běh přeskočí (ne chyba) – do nastavení serveru nic nedělá.
+name: Deploy web to VPS
+
+on:
+  push:
+    branches: ["main"]
+  schedule:
+    - cron: '27 * * * *'
+  workflow_dispatch:
+    inputs:
+      povolit_velky_pokles:
+        description: 'Povolit velký úbytek modelů nebo kategorií (jen když je to záměr)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vps-web
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+    steps:
+      - name: Skip without VPS configuration
+        if: env.VPS_HOST == ''
+        run: echo "Tajné údaje VPS_* nejsou nastavené – nasazení na VPS se přeskakuje."
+      - name: Checkout
+        if: env.VPS_HOST != ''
+        uses: actions/checkout@v4
+      - name: Setup Node
+        if: env.VPS_HOST != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Test public file rules
+        if: env.VPS_HOST != ''
+        run: node --test test/web-verejne-soubory.test.js test/web-katalog.test.js test/web-oteviraci-doba.test.js
+      - name: Build and check public site
+        if: env.VPS_HOST != ''
+        env:
+          POVOLIT_POKLES: ${{ github.event_name == 'workflow_dispatch' && inputs.povolit_velky_pokles }}
+        run: node scripts/web/sestavit-web.js _site --zdroj . --katalog https://api.detskekrucky.cz/api/katalog/export --oteviraci https://api.detskekrucky.cz/api/nastaveni/oteviraci-doba --vekove-skupiny https://api.detskekrucky.cz/api/modely/nastaveni-katalogu --predchozi https://www.detskekrucky.cz/katalog-verze.json
+      - name: Deploy to VPS
+        if: env.VPS_HOST != ''
+        env:
+          VPS_KLIC: ${{ secrets.VPS_SSH_KLIC }}
+          VPS_ZNAMY_HOST: ${{ secrets.VPS_ZNAMY_HOST }}
+        # Klíč smí na serveru spustit jen deploy/vps/nasazeni.sh (vynucený příkaz), ne shell
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_KLIC" > ~/.ssh/vps
+          chmod 600 ~/.ssh/vps
+          printf '%s\n' "$VPS_ZNAMY_HOST" > ~/.ssh/known_hosts
+          tar -czf - -C _site . | ssh -i ~/.ssh/vps -o BatchMode=yes -o StrictHostKeyChecking=yes "dk-nasazeni@$VPS_HOST" web

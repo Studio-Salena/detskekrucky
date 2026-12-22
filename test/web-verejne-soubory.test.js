@@ -125,7 +125,7 @@ test('převod odkazů: místní, adresa webu, cizí weby a šablony', () => {
   assert.deepEqual(prevestOdkaz('eshop.html?produkt=x#detail', 'index.html'), { cesta: 'eshop.html' });
   assert.deepEqual(prevestOdkaz('https://www.detskekrucky.cz/', ''), { cesta: 'index.html' });
   assert.deepEqual(prevestOdkaz('https://www.detskekrucky.cz/obchodni-podminky.html', ''), { cesta: 'obchodni-podminky.html' });
-  assert.equal(prevestOdkaz('https://detskekrucky1.onrender.com/api/sklad', 'eshop.html'), null);
+  assert.equal(prevestOdkaz('https://api.detskekrucky.cz/api/sklad', 'eshop.html'), null);
   assert.equal(prevestOdkaz('mailto:info@example.cz', 'index.html'), null);
   assert.equal(prevestOdkaz('${escAttr(url)}', 'eshop.html'), null);
   assert.equal(prevestOdkaz('#prodejna', 'index.html'), null);

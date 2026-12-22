@@ -173,6 +173,6 @@ test('sestavení: otevírací dobu nejde načíst = chyba, nic se nenasadí (str
 
 test('workflow: sestavení bere otevírací dobu z veřejného API a pouští tyto testy', () => {
   const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'static.yml'), 'utf8');
-  assert.match(wf, /--oteviraci https:\/\/detskekrucky1\.onrender\.com\/api\/nastaveni\/oteviraci-doba/);
+  assert.match(wf, /--oteviraci https:\/\/api\.detskekrucky\.cz\/api\/nastaveni\/oteviraci-doba/);
   assert.match(wf, /node --test [^\n]*test\/web-oteviraci-doba\.test\.js/);
 });

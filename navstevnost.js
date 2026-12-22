@@ -3,7 +3,7 @@
 // do prohlížeče kromě příznaku, že jde o prohlížeč majitelky (nastaví admin).
 // E-shop navíc hlásí otevření detailu boty přes window.dkNavsteva(slug).
 (function () {
-  var API = 'https://detskekrucky1.onrender.com/api/navstevnost';
+  var API = 'https://api.detskekrucky.cz/api/navstevnost';
 
   function nepocitat() {
     // Web vložený jako náhled do jiné stránky (např. portfolio studiosalena.cz) není návštěva

@@ -2078,7 +2078,7 @@ async function newsletterOdeslat(e) {
 
   msg.innerHTML = '';
   try {
-    const res = await fetch('https://detskekrucky1.onrender.com/api/newsletter', {
+    const res = await fetch('https://api.detskekrucky.cz/api/newsletter', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email })
@@ -2458,7 +2458,7 @@ document.querySelectorAll('nav a').forEach(a => {
 <script>
   async function nacistOteviracku() {
     try {
-      const res = await fetch('https://detskekrucky1.onrender.com/api/nastaveni/oteviraci-doba');
+      const res = await fetch('https://api.detskekrucky.cz/api/nastaveni/oteviraci-doba');
       const data = await res.json();
       const dny = [
         { klic: 'pondeli', label: 'Pondělí' },
@@ -2518,7 +2518,7 @@ document.querySelectorAll('nav a').forEach(a => {
 
   async function nacistTexty() {
     try {
-      const res = await fetch('https://detskekrucky1.onrender.com/api/nastaveni/texty');
+      const res = await fetch('https://api.detskekrucky.cz/api/nastaveni/texty');
       const data = await res.json();
       if (typeof data.webPruh === 'string') {
         vykreslitPruh(document.getElementById('promo-banner'), data.webPruh);
@@ -2582,7 +2582,7 @@ document.querySelectorAll('nav a').forEach(a => {
   async function nacistKategorieVyberteSi() {
     const grid = document.getElementById('collectionsGrid');
     try {
-      const res = await fetch('https://detskekrucky1.onrender.com/api/kategorie');
+      const res = await fetch('https://api.detskekrucky.cz/api/kategorie');
       const data = await res.json();
       if (!Array.isArray(data) || !data.length) {
         grid.innerHTML = '';
@@ -2614,7 +2614,7 @@ document.querySelectorAll('nav a').forEach(a => {
 
 <!-- REZERVACE LOGIKA -->
 <script>
-const REZ_API = 'https://detskekrucky1.onrender.com/api';
+const REZ_API = 'https://api.detskekrucky.cz/api';
 const REZ_MESICE = ['Leden','Únor','Březen','Duben','Květen','Červen','Červenec','Srpen','Září','Říjen','Listopad','Prosinec'];
 
 let rezSloty = [];
