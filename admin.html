@@ -1001,6 +1001,11 @@ select.stav-select{padding:4px 8px;border:1px solid var(--tan);border-radius:6px
           <button class="refresh-btn" onclick="loadVratky()">↻ Obnovit</button>
         </div>
         <p class="report-pozn">Jen pro dodatečnou opravu už zapsané vratky/výměny (zápočet, cena položky, osamostatnění vazby, dodatečné přeznačení na výměnu). Standardní zakládání vratek/výměn a vrácení kreditu na poukaz je na kartě Vratky.</p>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
+          <label for="servisOpravaCenyId" style="font-size:14px">✏️ Oprava ceny položky na samostatné účtence – číslo účtenky:</label>
+          <input type="number" id="servisOpravaCenyId" min="1" style="width:100px">
+          <button class="btn btn-outline btn-sm" onclick="opravitCenuSamostatnehoProdeje()">Opravit cenu</button>
+        </div>
         <div id="servisniNastrojeTable"><div class="loading">Načítám...</div></div>
       </div>
     </div>
@@ -7204,6 +7209,42 @@ async function opravitCenuPolozky(vratkaId) {
     const data = await res.json().catch(()=>({}));
     if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
     alert(`Hotovo. Účtenka #${p.id} má nové celkem ${Number(data.celkem).toLocaleString('cs-CZ')} Kč.`);
+    loadVratky(); loadProdejna(); loadPrehled();
+  } catch(e) { alert('Chyba spojení – nic se nezměnilo.'); }
+}
+
+// Stejná oprava jako opravitCenuPolozky(), ale pro libovolnou SAMOSTATNOU účtenku
+// zadanou číslem (ne jen tu u čerstvé výměny) - účtenka nemusí mít žádnou vazbu
+// na vratku. Backend (PUT /:id/polozka-cena) sám zamítne poukaz/zápočet výměny,
+// EET zámek i neplatný index - tahle funkce jen najde účtenku podle čísla.
+async function opravitCenuSamostatnehoProdeje() {
+  const id = parseInt(document.getElementById('servisOpravaCenyId').value, 10);
+  if (!Number.isInteger(id) || id <= 0) { alert('Zadejte platné číslo účtenky.'); return; }
+  await loadProdejna();
+  const p = prodejnaData.find(x => x.id === id);
+  if (!p) { alert(`Účtenka #${id} nebyla mezi prodeji nalezena.`); return; }
+  const polozky = Array.isArray(p.polozky) ? p.polozky : [];
+  if (!polozky.length) { alert(`Účtenka #${p.id} nemá žádné položky.`); return; }
+  let index = 0;
+  if (polozky.length > 1) {
+    const seznam = polozky.map((x, i) => `${i + 1}) ${x.nazev} vel.${x.velikost} x${x.pocet} – ${Number(x.cena).toLocaleString('cs-CZ')} Kč`).join('\n');
+    const zadano = prompt(`Účtenka #${p.id} má víc položek – napište číslo té, které chcete opravit cenu:\n\n${seznam}`);
+    if (zadano === null) return;
+    index = parseInt(zadano, 10) - 1;
+    if (!(index >= 0 && index < polozky.length)) { alert('Neplatné číslo položky.'); return; }
+  }
+  const polozka = polozky[index];
+  const zadanaCena = prompt(`Účtenka #${p.id} – ${polozka.nazev} vel.${polozka.velikost}:\nNynější cena ${Number(polozka.cena).toLocaleString('cs-CZ')} Kč. Nová cena (Kč):`);
+  if (zadanaCena === null) return;
+  const cena = kcVstup(zadanaCena);
+  if (!Number.isFinite(cena) || cena < 0) { alert('Neplatná cena.'); return; }
+  if (!confirm(`Nastavit cenu položky na ${cena.toLocaleString('cs-CZ')} Kč a přepočítat celkem účtenky #${p.id}?`)) return;
+  try {
+    const res = await adminFetch(API+'/prodejna/'+p.id+'/polozka-cena', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ index, cena }) });
+    const data = await res.json().catch(()=>({}));
+    if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
+    alert(`Hotovo. Účtenka #${p.id} má nové celkem ${Number(data.celkem).toLocaleString('cs-CZ')} Kč.`);
+    document.getElementById('servisOpravaCenyId').value = '';
     loadVratky(); loadProdejna(); loadPrehled();
   } catch(e) { alert('Chyba spojení – nic se nezměnilo.'); }
 }
