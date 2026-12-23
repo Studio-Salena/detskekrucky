@@ -57,7 +57,7 @@ test('PostgreSQL: oprava ceny 120 → 129 Kč na samostatné účtence (#408)', 
     const datumProdeje = (await q('SELECT datum FROM prodejna_prodeje WHERE id = $1', [id]))[0].datum;
 
     // ── 2) Oprava ceny 120 → 129 Kč ──
-    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(id) }, body: { index: 0, cena: 129 } });
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(id) }, body: { index: 0, cena: 129, oprava_klic: 'test-408-oprava-1' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.equal(Number(res.body.celkem), 129);
     assert.equal(Number(res.body.mezisoucet), 129);
@@ -96,15 +96,26 @@ test('PostgreSQL: oprava ceny 120 → 129 Kč na samostatné účtence (#408)', 
     assert.equal(Number(soucetPoOprave), 129);
     assert.equal(Number(soucetPoOprave) - 120, 9, 'uzávěrka dne se zvýší přesně o rozdíl 129 - 120 = 9 Kč');
 
-    // ── 3) Ochrana proti duplicitě: stejná oprava odeslaná znovu (např. dvojklik) nic nezdvojí ──
-    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(id) }, body: { index: 0, cena: 129 } });
+    // ── 3) Ochrana proti duplicitě (oprava_klic): stejný klíč + stejné údaje (dvojklik/retry
+    //      po výpadku) vrátí uložený výsledek BEZE ZMĚNY - nevznikne žádný nový storno/příjem ──
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(id) }, body: { index: 0, cena: 129, oprava_klic: 'test-408-oprava-1' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.equal(Number(res.body.celkem), 129, 'opakovaná stejná oprava nezmění výsledné celkem');
+    assert.equal(Number(res.body.celkem), 129, 'opakované odeslání stejného klíče vrátí stejný výsledek');
+    assert.equal(res.body.opakovane, true, 'odpověď je označená jako opakovaná (replay), ne nový zápis');
     const platby2 = await q("SELECT typ, castka FROM platby WHERE zdroj_typ='prodej' AND zdroj_id=$1", [id]);
-    const netto2 = platby2.reduce((s, p) => s + (p.typ === 'prijem' ? Number(p.castka) : -Number(p.castka)), 0);
-    assert.equal(netto2, 129, 'i po opakovaném odeslání stejné opravy odpovídá evidence skutečně přijatým penězům (žádné zdvojení)');
+    assert.equal(platby2.length, 3, 'stejný klíč nezaloží žádný další řádek evidence (žádné zdvojení)');
     const opravy2 = (await q('SELECT COUNT(*)::int n FROM prodejna_opravy WHERE prodej_id = $1', [id]))[0].n;
-    assert.equal(opravy2, 2, 'i opakovaná oprava se zaloguje do historie (auditovatelnost), ale částky se nezdvojily');
+    assert.equal(opravy2, 1, 'stejný klíč nezaloží druhý auditní záznam');
+
+    // ── 4) Stejný klíč s JINÝMI údaji (např. jiná cena) = 409, nic se neuloží ──
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(id) }, body: { index: 0, cena: 135, oprava_klic: 'test-408-oprava-1' } });
+    assert.equal(res.statusCode, 409, JSON.stringify(res.body));
+    const platby3 = await q("SELECT typ, castka FROM platby WHERE zdroj_typ='prodej' AND zdroj_id=$1", [id]);
+    assert.equal(platby3.length, 3, 'odmítnutý pokus s jinými údaji nic nezapíše');
+
+    // ── 5) Chybějící oprava_klic = 400 (klient musí obnovit stránku a získat nový klíč) ──
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(id) }, body: { index: 0, cena: 135 } });
+    assert.equal(res.statusCode, 400, JSON.stringify(res.body));
 
     console.log = puvodniLog;
   } finally {

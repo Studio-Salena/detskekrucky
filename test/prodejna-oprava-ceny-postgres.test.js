@@ -51,7 +51,7 @@ test('PostgreSQL: oprava ceny položky u už uložené účtenky (zapomenutá ce
     assert.equal((await q("SELECT COUNT(*)::int n FROM platby WHERE zdroj_typ='prodej' AND zdroj_id=$1 AND typ='prijem'", [prodejId]))[0].n, 0, 'u nulové ceny se příjem nezapisuje');
 
     // ── 2) Oprava ceny na 692 Kč – přepočet celkem a zápis příjmu do evidence ──
-    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejId) }, body: { index: 0, cena: 692 } });
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejId) }, body: { index: 0, cena: 692, oprava_klic: 'test-oprava-klic-1' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.equal(Number(res.body.celkem), 692);
     assert.equal(Number(res.body.mezisoucet), 692);
@@ -62,14 +62,14 @@ test('PostgreSQL: oprava ceny položky u už uložené účtenky (zapomenutá ce
     assert.equal(opravy.length, 1, 'oprava se zaloguje do prodejna_opravy');
 
     // ── 3) Druhá oprava (např. ještě upřesnění ceny) – stornuje předchozí příjem, zapíše nový ──
-    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejId) }, body: { index: 0, cena: 700 } });
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejId) }, body: { index: 0, cena: 700, oprava_klic: 'test-oprava-klic-2' } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.equal(Number(res.body.celkem), 700);
     const prijmy2 = (await q("SELECT typ, castka FROM platby WHERE zdroj_typ='prodej' AND zdroj_id=$1 ORDER BY id", [prodejId]));
     assert.deepEqual(prijmy2.map(p => p.typ), ['prijem', 'storno_prijmu', 'prijem']);
 
     // ── 4) Neplatný index položky ──
-    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejId) }, body: { index: 5, cena: 100 } });
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejId) }, body: { index: 5, cena: 100, oprava_klic: 'test-oprava-klic-3' } });
     assert.equal(res.statusCode, 400);
 
     // ── 5) U účtenky placené poukazem jde oprava ceny takto zamítnout ──
@@ -77,7 +77,7 @@ test('PostgreSQL: oprava ceny položky u už uložené účtenky (zapomenutá ce
       `INSERT INTO prodejna_prodeje (platba, polozky, celkem, mezisoucet) VALUES ('poukaz', $1, 500, 500) RETURNING id`,
       [JSON.stringify([{ produkt_id: 1, nazev: 'Sněhule SNOWY B', velikost: '26', pocet: 1, cena: 500 }])]
     )).rows[0];
-    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(poukazProdej.id) }, body: { index: 0, cena: 600 } });
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(poukazProdej.id) }, body: { index: 0, cena: 600, oprava_klic: 'test-oprava-klic-4' } });
     assert.equal(res.statusCode, 409, JSON.stringify(res.body));
 
     console.log = puvodniLog;

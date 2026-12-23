@@ -7205,7 +7205,7 @@ async function opravitCenuPolozky(vratkaId) {
   if (!Number.isFinite(cena) || cena < 0) { alert('Neplatná cena.'); return; }
   if (!confirm(`Nastavit cenu položky na ${cena.toLocaleString('cs-CZ')} Kč a přepočítat celkem účtenky #${p.id}?`)) return;
   try {
-    const res = await adminFetch(API+'/prodejna/'+p.id+'/polozka-cena', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ index, cena }) });
+    const res = await adminFetch(API+'/prodejna/'+p.id+'/polozka-cena', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ index, cena, oprava_klic: novyKlicProdeje() }) });
     const data = await res.json().catch(()=>({}));
     if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
     alert(`Hotovo. Účtenka #${p.id} má nové celkem ${Number(data.celkem).toLocaleString('cs-CZ')} Kč.`);
@@ -7240,7 +7240,7 @@ async function opravitCenuSamostatnehoProdeje() {
   if (!Number.isFinite(cena) || cena < 0) { alert('Neplatná cena.'); return; }
   if (!confirm(`Nastavit cenu položky na ${cena.toLocaleString('cs-CZ')} Kč a přepočítat celkem účtenky #${p.id}?`)) return;
   try {
-    const res = await adminFetch(API+'/prodejna/'+p.id+'/polozka-cena', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ index, cena }) });
+    const res = await adminFetch(API+'/prodejna/'+p.id+'/polozka-cena', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ index, cena, oprava_klic: novyKlicProdeje() }) });
     const data = await res.json().catch(()=>({}));
     if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
     alert(`Hotovo. Účtenka #${p.id} má nové celkem ${Number(data.celkem).toLocaleString('cs-CZ')} Kč.`);
