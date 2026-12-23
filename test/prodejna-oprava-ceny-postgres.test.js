@@ -88,3 +88,60 @@ test('PostgreSQL: oprava ceny položky u už uložené účtenky (zapomenutá ce
     await admin.end();
   }
 });
+
+// Atomicita a opakovatelnost migrace prodejna_oprav_klice (2026-12-23):
+// initTabulky() v routes/prodejna.js zakládá tabulku v JEDNOM vícepříkazovém
+// pool.query() bez explicitního BEGIN/COMMIT - spoléhá na to, že PostgreSQL
+// takové volání provede jako jednu implicitní transakci (selže-li cokoliv
+// v něm, nic z něj se nepoužije). Ověřeno nejdřív obecně, pak na skutečné
+// migraci spuštěné dvakrát za sebou (musí jít spustit opakovaně).
+test('PostgreSQL: migrace prodejna_oprav_klice je atomická a jde spustit opakovaně', { skip: preskocit }, async () => {
+  const { Client, Pool } = require('pg');
+  const admin = new Client({ connectionString: URL_DB });
+  await admin.connect();
+  const schema = 'oprcena_mig_' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new Pool({ connectionString: URL_DB, options: `-c search_path=${schema}`, max: 5 });
+  const puvodniLog = console.log; console.log = () => {};
+  try {
+    // ── Obecně: chyba v jednom vícepříkazovém volání zruší i úspěšné příkazy před ní ──
+    await assert.rejects(pool.query(`CREATE TABLE atomicita_test (id INT); SELECT 1/0;`));
+    const existuje = (await pool.query('SELECT to_regclass($1) AS r', [`${schema}.atomicita_test`])).rows[0].r;
+    assert.equal(existuje, null, 'chyba v jednom volání vrátila i předchozí úspěšný CREATE TABLE');
+
+    // ── Skutečná migrace spuštěná dvakrát (nacistRouterSMocky znovu zavolá initTabulky) ──
+    await pool.query(`
+      CREATE TABLE zakaznici (id SERIAL PRIMARY KEY);
+      CREATE TABLE produkty (id SERIAL PRIMARY KEY, nazev TEXT, cena NUMERIC, cena_pred_slevou INTEGER);
+      CREATE TABLE sklad (id SERIAL PRIMARY KEY, produkt_id INTEGER, velikost TEXT, pocet_kusu INTEGER);
+      CREATE TABLE pohyby_skladu (id SERIAL PRIMARY KEY);
+      CREATE TABLE objednavky (id SERIAL PRIMARY KEY, stav TEXT DEFAULT 'nova');
+      CREATE TABLE objednavky_polozky (id SERIAL PRIMARY KEY);
+      CREATE TABLE poukazove_karty (id SERIAL PRIMARY KEY);
+      CREATE TABLE darkove_poukazy (id SERIAL PRIMARY KEY);
+      CREATE TABLE poukazy_pouziti (id SERIAL PRIMARY KEY);
+      CREATE TABLE nastaveni (klic TEXT PRIMARY KEY, hodnota JSONB);
+    `);
+    nacistRouterSMocky('../routes/prodejna.js', { '../db/pool': pool });
+    nacistRouterSMocky('../routes/prodejna.js', { '../db/pool': pool });
+    assert.equal(await vsePripraveno(20000), true);
+
+    const sloupce = (await pool.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND table_name='prodejna_oprav_klice' ORDER BY column_name",
+      [schema]
+    )).rows.map(r => r.column_name);
+    assert.deepEqual(sloupce.sort(), ['klic', 'otisk', 'prodej_id', 'vysledek', 'vytvoreno'].sort());
+    const pocetTabulek = (await pool.query(
+      "SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema=$1 AND table_name='prodejna_oprav_klice'",
+      [schema]
+    )).rows[0].n;
+    assert.equal(pocetTabulek, 1, 'opakovaná migrace tabulku nezdvojí ani nespadne');
+
+    console.log = puvodniLog;
+  } finally {
+    console.log = puvodniLog;
+    await pool.end();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  }
+});

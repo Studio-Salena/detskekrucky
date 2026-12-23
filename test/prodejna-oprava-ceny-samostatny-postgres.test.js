@@ -113,9 +113,75 @@ test('PostgreSQL: oprava ceny 120 → 129 Kč na samostatné účtence (#408)', 
     const platby3 = await q("SELECT typ, castka FROM platby WHERE zdroj_typ='prodej' AND zdroj_id=$1", [id]);
     assert.equal(platby3.length, 3, 'odmítnutý pokus s jinými údaji nic nezapíše');
 
-    // ── 5) Chybějící oprava_klic = 400 (klient musí obnovit stránku a získat nový klíč) ──
+    // ── 5) Chybějící oprava_klic (stará otevřená verze adminu z doby před tímto
+    //      nasazením, která klíč ještě neposílá) = 400, nic se nezapíše, klient
+    //      ví, že má obnovit stránku ──
     res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(id) }, body: { index: 0, cena: 135 } });
     assert.equal(res.statusCode, 400, JSON.stringify(res.body));
+    const platby4 = await q("SELECT typ, castka FROM platby WHERE zdroj_typ='prodej' AND zdroj_id=$1", [id]);
+    assert.equal(platby4.length, 3, 'stará verze bez klíče nic nezapíše (zamítnuto ještě před transakcí)');
+
+    // ── 6) Souběžné požadavky se STEJNÝM klíčem a STEJNÝMI údaji (skutečný souběh,
+    //      ne jen sekvenční retry - např. dvě karty/taby se stejným podkladem
+    //      odešlou těsně po sobě): zapíše se to přesně JEDNOU, druhý dostane replay ──
+    const prodejSoubeh1 = (await pool.query(
+      `INSERT INTO prodejna_prodeje (platba, polozky, celkem, mezisoucet) VALUES ('hotovost', $1, 200, 200) RETURNING id`,
+      [JSON.stringify([{ produkt_id: 1, nazev: 'Ponožky', velikost: 'uni', pocet: 1, cena: 200 }])]
+    )).rows[0];
+    const [sa, sb] = await Promise.all([
+      zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejSoubeh1.id) }, body: { index: 0, cena: 250, oprava_klic: 'test-408-soubeh-stejny' } }),
+      zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejSoubeh1.id) }, body: { index: 0, cena: 250, oprava_klic: 'test-408-soubeh-stejny' } }),
+    ]);
+    assert.equal(sa.statusCode, 200, JSON.stringify(sa.body));
+    assert.equal(sb.statusCode, 200, JSON.stringify(sb.body));
+    assert.equal(Number(sa.body.celkem), 250);
+    assert.equal(Number(sb.body.celkem), 250);
+    assert.equal([sa.body.opakovane, sb.body.opakovane].filter(Boolean).length, 1, 'právě jeden ze dvou souběžných požadavků dostal replay');
+    const platbySoubeh1 = await q("SELECT typ FROM platby WHERE zdroj_typ='prodej' AND zdroj_id=$1", [prodejSoubeh1.id]);
+    assert.equal(platbySoubeh1.length, 1, 'souběžný stejný klíč zapsal evidenci jen jednou (účtenka vložená přímo přes SQL neměla žádný starší příjem ke stornování)');
+    const opravySoubeh1 = (await q('SELECT COUNT(*)::int n FROM prodejna_opravy WHERE prodej_id = $1', [prodejSoubeh1.id]))[0].n;
+    assert.equal(opravySoubeh1, 1, 'souběžný stejný klíč zaloguje opravu jen jednou');
+
+    // ── 7) Souběžné požadavky se STEJNÝM klíčem, ale RŮZNÝMI údaji (zneužití/chyba
+    //      klienta) - jen jeden smí uspět, druhý 409, bez zdvojení ani nekonzistence ──
+    const prodejSoubeh2 = (await pool.query(
+      `INSERT INTO prodejna_prodeje (platba, polozky, celkem, mezisoucet) VALUES ('hotovost', $1, 300, 300) RETURNING id`,
+      [JSON.stringify([{ produkt_id: 1, nazev: 'Ponožky', velikost: 'uni', pocet: 1, cena: 300 }])]
+    )).rows[0];
+    const [sc, sd] = await Promise.all([
+      zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejSoubeh2.id) }, body: { index: 0, cena: 310, oprava_klic: 'test-408-soubeh-jiny' } }),
+      zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejSoubeh2.id) }, body: { index: 0, cena: 320, oprava_klic: 'test-408-soubeh-jiny' } }),
+    ]);
+    const kody = [sc.statusCode, sd.statusCode].sort();
+    assert.deepEqual(kody, [200, 409], 'z dvou souběžných požadavků se stejným klíčem a jinými údaji uspěje přesně jeden');
+    const uspesny = sc.statusCode === 200 ? sc : sd;
+    const prodejSoubeh2Po = (await q('SELECT celkem FROM prodejna_prodeje WHERE id = $1', [prodejSoubeh2.id]))[0];
+    assert.equal(Number(prodejSoubeh2Po.celkem), Number(uspesny.body.celkem), 'výsledná cena odpovídá přesně tomu požadavku, co uspěl');
+    const opravySoubeh2 = (await q('SELECT COUNT(*)::int n FROM prodejna_opravy WHERE prodej_id = $1', [prodejSoubeh2.id]))[0].n;
+    assert.equal(opravySoubeh2, 1, 'odmítnutý souběžný pokus se stejným klíčem nic nepřidal do historie');
+
+    // ── 8) Zastaralá cena: druhý admin vychází ze staré hodnoty (neobnovil si
+    //      stránku po opravě prvního), ale server vždy počítá z AKTUÁLNÍHO
+    //      řádku (FOR UPDATE) - žádná ztracená aktualizace, auditní "puvodni"
+    //      odpovídá SKUTEČNÉ předchozí ceně, ne tomu, co druhý admin viděl ──
+    const prodejStary = (await pool.query(
+      `INSERT INTO prodejna_prodeje (platba, polozky, celkem, mezisoucet) VALUES ('hotovost', $1, 120, 120) RETURNING id`,
+      [JSON.stringify([{ produkt_id: 1, nazev: 'Ponožky', velikost: 'uni', pocet: 1, cena: 120 }])]
+    )).rows[0];
+    // Admin A opraví 120 → 129 (oba admini viděli původně 120)
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejStary.id) }, body: { index: 0, cena: 129, oprava_klic: 'test-408-stary-a' } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    // Admin B (neobnovil stránku, pořád "vidí" 120) zadá svou vlastní cílovou cenu 135
+    res = await zavolat('put', '/:id/polozka-cena', { params: { id: String(prodejStary.id) }, body: { index: 0, cena: 135, oprava_klic: 'test-408-stary-b' } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(Number(res.body.celkem), 135, 'poslední zadaná cena je konečná - žádná ztracená aktualizace');
+    const opravyStary = await q('SELECT puvodni FROM prodejna_opravy WHERE prodej_id = $1 ORDER BY id', [prodejStary.id]);
+    assert.equal(opravyStary.length, 2);
+    assert.equal(Number(opravyStary[0].puvodni.celkem), 120, 'první oprava má jako "puvodni" skutečných 120 Kč');
+    assert.equal(Number(opravyStary[1].puvodni.celkem), 129, 'druhá oprava má jako "puvodni" SKUTEČNÝCH 129 Kč (po A), ne 120 Kč, co si B pamatoval ze staré stránky');
+    const plPoStary = await q("SELECT typ, castka FROM platby WHERE zdroj_typ='prodej' AND zdroj_id=$1 ORDER BY id", [prodejStary.id]);
+    const nettoStary = plPoStary.reduce((s, p) => s + (p.typ === 'prijem' ? Number(p.castka) : -Number(p.castka)), 0);
+    assert.equal(nettoStary, 135, 'evidence po obou opravách odpovídá skutečně přijatým penězům, i když B vycházel ze zastaralé ceny');
 
     console.log = puvodniLog;
   } finally {
