@@ -198,3 +198,73 @@ Nic jiného se nenačítá (žádné `db/pool`), takže příkaz nepotřebuje `D
   Události a POK nesmí zmizet, jinak by tržby byly evidované bez dokladu v systému.
 - Testovací události z jiného prostředí se nikdy nepřenesou. Prostředí a identita události jsou
   neměnné a fronta posílá jen vlastní. Admin je ukazuje jako „z jiného prostředí – neodešlou se“.
+
+---
+
+## C. Integrační větev `eet-integrace-main` – dvě jednotky + v1.2b + oprava duplicity ceny (2026-12-27)
+
+Sloučení `eet-dve-jednotky-main` + `eet-v12b-doc-test` + `prodejna-oprava-ceny-duplicita` z `origin/main`
+(`cc88ba5`), bez konfliktů. Jen příprava a ověření, **nic z tohoto nebylo nasazeno ani pushnuto**.
+
+### Ověřeno
+- Plná regrese `node --test`: **809/809 OK**.
+- Migrace 2× (simulace restartu) na IZOLOVANÉ KOPII **skutečné** produkční zálohy
+  (`zaloha-prod-20261215-0658.dump`, lokálně nejnovější dostupná, stará 12 dní) –
+  `scripts/overeni-migrace.js`: **OVĚŘENÍ PROŠLO** (dosavadní finanční sloupce beze změny, účetní
+  součty shodné, 0 e-mailů, 0 síťových volání, EET tabulky a ochranné triggery založené, nic
+  zaevidováno/zapnuto). Záloha je 12denní – pokud mezi tím do `main` přibude další kód, ověření se
+  před ostrým nasazením zopakuje na čerstvější záloze (stejná podmínka jako A1 bod 2).
+
+### Konfigurace jednotek (připraveno, NENASTAVENO na Renderu)
+Nové proměnné se PŘIDÁVAJÍ ke stávajícím `EET_EIC`/`EET_ID_PROVOZ`/`EET_ID_POKL` (ty se neměnní):
+```
+EET_ID_PROVOZ_ESHOP=712161
+EET_ID_POKL_ESHOP=ESHOP-1   # návrh, volný text 1-20 znaků - na rozdíl od ID_PROVOZ není v DIS+
+```
+- `EET_ID_PROVOZ=113341` (prodejna) – hodnota na Renderu dnes není v repozitáři vidět. **Před
+  zadáním potvrdit s majitelkou, že 113341 je SHODNÉ se stávající produkční hodnotou** – pokud ne,
+  nejde o pouhé přidání e-shopu, ale o změnu identity už používané jednotky (jiná, rizikovější
+  operace, mimo rozsah této přípravy).
+- `EET_ID_POKL_ESHOP` je jen návrh, potřebuje potvrzení majitelky.
+- Bez obou proměnných se e-shop jednotka nepoužije (`jednotkaEshop = jednotkaProdejna`, zpětná
+  kompatibilita, ověřeno testem) – lze tedy nasadit KÓD bez okamžitého zadání proměnných.
+
+### Kompatibilita starého adminu s novým API (staggered rollout admin.html ↔ Render)
+`admin.html` se nasazuje na GitHub Pages ODDĚLENĚ od backendu na Renderu (`scripts/web/verejne-soubory.js`).
+- `lib/eetKonfigurace.js` `popis()` jen PŘIDÁVÁ pole `id_provoz_eshop`/`id_pokl_eshop` – starý
+  admin.html je ignoruje beze změny. `eet-dve-jednotky-main` nemá žádnou admin úpravu. Bez rizika.
+- **Jediné reálné riziko**: `PUT /prodejna/:id/polozka-cena` nově VYŽADUJE `oprava_klic` (ochrana
+  duplicity, `prodejna-oprava-ceny-duplicita`). Starý (ještě nenačtený nový) admin.html ho neposílá
+  → než se admin.html na Pages/v prohlížeči aktualizuje, dostane uživatel při opravě ceny položky
+  400 „Chybí platný identifikátor opravy – obnovte stránku.“ Celé je v jedné transakci – nic se
+  nezapíše, žádná ztráta dat, jen dočasná nefunkčnost téhle jedné funkce do obnovení stránky (F5).
+  Opačný směr (nový admin.html → starý backend) neriskuje nic: `oprava_klic` by starý backend jen
+  ignoroval jako neznámé pole.
+
+### Ochrana proti duplicitám a retry (ověřeno, beze změny)
+- EET fronta: retry po výpadku nemění jednotku události (`test/eet-jednotky-postgres.test.js`),
+  transportní vrstva v1.2b (`test/eet-fronta-transport.test.js`) – obojí v 809/809 výše.
+- Oprava ceny položky: `prodejna_oprav_klice` – stejný klíč+stejná data vrátí uložený výsledek
+  (`opakovane:true`), stejný klíč+jiná data = 409 (`test/prodejna-oprava-ceny-postgres.test.js`
+  a `...-samostatny-...`).
+
+### Postup nasazení (návrh, čeká na pokyn „nasaď“)
+1. Pokud mezi tím do `main` přibyl další kód, zopakovat ověření migrace na ČERSTVĚJŠÍ záloze.
+2. S majitelkou potvrdit `EET_ID_PROVOZ_ESHOP`/`EET_ID_POKL_ESHOP` a že `113341` souhlasí se
+   stávající prodejní hodnotou.
+3. Merge `eet-integrace-main` → `main`, mimo otevírací dobu prodejny (jako dosavadní fáze A).
+4. Push → Render i GH Pages se nasadí přibližně současně; po dokončení obou zkontrolovat
+   Kontrola plateb (0 rozdílů) a Účetnictví → EET.
+5. Teprve POTÉ, samostatně, přidat `EET_ID_PROVOZ_ESHOP`/`EET_ID_POKL_ESHOP` na Render a restart –
+   bez nich kód funguje beze změny (jedna jednotka).
+6. Majitelku upozornit na F5 v admin.html kvůli bodu výše (oprava ceny položky).
+
+### Rollback
+- Před prvním zápisem nové verze do produkční DB: běžný revert/redeploy `cc88ba5`, schéma jen
+  PŘIBYLO (`prodejna_oprav_klice`; u dvou jednotek nic, dokud nejsou env proměnné nastavené).
+- PO prvním zápisu nové verze: návrat kódu se stejně jako u `98593ee` (A3) **NEPROVÁDÍ** – místo
+  návratu zastavit dotčenou operaci (např. dočasně schovat tlačítko oprava ceny v adminu) a opravit
+  novou verzi.
+- `EET_ID_PROVOZ_ESHOP`/`EET_ID_POKL_ESHOP`: dokud nejsou na Renderu nastavené, jsou bez účinku.
+  Jejich smazání/nenastavení je bezpečný rollback bez dopadu na už zaevidované doklady (jednotka je
+  u události EET neměnná, hlídá DB trigger).
