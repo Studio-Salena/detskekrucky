@@ -6604,6 +6604,24 @@ function novyKlicProdeje() {
   return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
 }
 
+// Odešle PUT /:id/polozka-cena s jedním oprava_klic vygenerovaným JEDNOU na
+// začátku (ne při každém pokusu) - selže-li fetch na výpadku spojení (ne na
+// chybové odpovědi serveru, tu server vrátí normálně a dál se neopakuje),
+// nabídne opakování se STEJNÝM klíčem: server (prodejna_oprav_klice) pozná
+// opakovaný pokus podle otisku stejných údajů a nic nezdvojí, i kdyby první
+// pokus na serveru ve skutečnosti proběhl a jen se ztratila odpověď.
+async function odeslatOpravuCeny(prodejId, index, cena) {
+  const opravaKlic = novyKlicProdeje();
+  for (;;) {
+    try {
+      const res = await adminFetch(API+'/prodejna/'+prodejId+'/polozka-cena', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ index, cena, oprava_klic: opravaKlic }) });
+      return { res, data: await res.json().catch(()=>({})) };
+    } catch (e) {
+      if (!confirm('Chyba spojení – oprava možná proběhla na serveru. Zkusit to znovu (bezpečně, nic se nezdvojí)?')) return null;
+    }
+  }
+}
+
 async function ulozitProdejnaProdat() {
   if (prodejUkladaSe) return; // druhé kliknutí během ukládání
   prodejUkladaSe = true;
@@ -7204,13 +7222,12 @@ async function opravitCenuPolozky(vratkaId) {
   const cena = kcVstup(zadanaCena);
   if (!Number.isFinite(cena) || cena < 0) { alert('Neplatná cena.'); return; }
   if (!confirm(`Nastavit cenu položky na ${cena.toLocaleString('cs-CZ')} Kč a přepočítat celkem účtenky #${p.id}?`)) return;
-  try {
-    const res = await adminFetch(API+'/prodejna/'+p.id+'/polozka-cena', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ index, cena }) });
-    const data = await res.json().catch(()=>({}));
-    if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
-    alert(`Hotovo. Účtenka #${p.id} má nové celkem ${Number(data.celkem).toLocaleString('cs-CZ')} Kč.`);
-    loadVratky(); loadProdejna(); loadPrehled();
-  } catch(e) { alert('Chyba spojení – nic se nezměnilo.'); }
+  const vysledek = await odeslatOpravuCeny(p.id, index, cena);
+  if (!vysledek) return;
+  const { res, data } = vysledek;
+  if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
+  alert(`Hotovo. Účtenka #${p.id} má nové celkem ${Number(data.celkem).toLocaleString('cs-CZ')} Kč.`);
+  loadVratky(); loadProdejna(); loadPrehled();
 }
 
 // Stejná oprava jako opravitCenuPolozky(), ale pro libovolnou SAMOSTATNOU účtenku
@@ -7239,14 +7256,13 @@ async function opravitCenuSamostatnehoProdeje() {
   const cena = kcVstup(zadanaCena);
   if (!Number.isFinite(cena) || cena < 0) { alert('Neplatná cena.'); return; }
   if (!confirm(`Nastavit cenu položky na ${cena.toLocaleString('cs-CZ')} Kč a přepočítat celkem účtenky #${p.id}?`)) return;
-  try {
-    const res = await adminFetch(API+'/prodejna/'+p.id+'/polozka-cena', { method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ index, cena }) });
-    const data = await res.json().catch(()=>({}));
-    if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
-    alert(`Hotovo. Účtenka #${p.id} má nové celkem ${Number(data.celkem).toLocaleString('cs-CZ')} Kč.`);
-    document.getElementById('servisOpravaCenyId').value = '';
-    loadVratky(); loadProdejna(); loadPrehled();
-  } catch(e) { alert('Chyba spojení – nic se nezměnilo.'); }
+  const vysledek = await odeslatOpravuCeny(p.id, index, cena);
+  if (!vysledek) return;
+  const { res, data } = vysledek;
+  if (!res.ok) { alert(data.chyba || 'Opravu se nepodařilo uložit.'); return; }
+  alert(`Hotovo. Účtenka #${p.id} má nové celkem ${Number(data.celkem).toLocaleString('cs-CZ')} Kč.`);
+  document.getElementById('servisOpravaCenyId').value = '';
+  loadVratky(); loadProdejna(); loadPrehled();
 }
 
 // Oprava dřív zadané výměny, která ve skutečnosti byla dvě NEZÁVISLÉ platby (ne
