@@ -1,9 +1,15 @@
-// Dvě evidenční jednotky EET (docs/eet-dve-jednotky-navrh.md): mapování podle SKUTEČNÉHO
-// přijetí platby (kontaktní = u pultu = prodejna), ne podle původu dokladu (prodejna/
-// objednávka/poukaz). Objednávka z e-shopu uhrazená na pokladně i poukaz koupený v e-shopu
-// a aktivovaný u pultu musí dopadnout na jednotku PRODEJNY, přestože vznikly jako e-shop
-// doklad – „samotný původ objednávky nerozhoduje“. Vratka/storno dědí jednotku automaticky
-// (storno řádky kopírují kontaktni z opravovaného řádku, viz lib/evidencePlateb.js).
+// Dvě evidenční jednotky EET (docs/eet-dve-jednotky-navrh.md, upřesněno docs/eet-rozhodnuti.md
+// bod 8–9, 2026-12-27): mapování podle SKUTEČNÉHO přijetí platby (kontaktní = u pultu =
+// prodejna), ne podle původu dokladu (prodejna/objednávka/poukaz). Objednávka z e-shopu
+// uhrazená na pokladně i poukaz koupený v e-shopu a aktivovaný u pultu musí dopadnout na
+// jednotku PRODEJNY, přestože vznikly jako e-shop doklad – „samotný původ objednávky
+// nerozhoduje“. SKUTEČNÁ VRATKA (vraceni, vraci_id) se řídí stejně - místem AKTUÁLNÍHO
+// vrácení (Metodický pokyn EET 2.0 str. 50), NE zděděnou kontaktností původní platby -
+// kontaktnost vratky nastavuje lib/routes/prodejna.js a routes/objednavky.js podle
+// SKUTEČNÉHO způsobu vrácení (!naDalku), ne podle kontextVraceni().kontaktni (ten už se
+// pro kontaktnost nepoužívá, jen pro popisný štítek okolnosti). Jen OPRAVA chybně zapsané
+// operace (storno_prijmu/storno_vraceni/storno_cerpani, opravuje_id) dědí jednotku PŮVODNÍ
+// události beze změny – metodicky zatím neověřeno, mimo rozsah téhle úpravy.
 // Nekontaktní platby (převod) se dál vůbec neevidují – to se touto změnou nemění.
 //
 // Spouští se jen s TEST_PG_URL (dočasná testová databáze, NIKDY produkce).
@@ -86,11 +92,25 @@ test('PostgreSQL EET: dvě jednotky (prodejna/e-shop) podle skutečného přijet
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
     assert.deepEqual(await jednotkaUdalosti('objednavka', objPrevod.id), [], 'platba na dálku se dál vůbec neeviduje (ne nová jednotka e-shopu navíc)');
 
-    // ── 3) Vratka prodeje z bodu 1: storno/vratka DĚDÍ jednotku prodejny automaticky
-    //      (storno kopíruje kontaktni z opravovaného řádku, viz evidencePlateb.js) ──
+    // ── 3) Vratka prodeje z bodu 1, peníze vrácené HOTOVĚ (u pultu): jednotka PRODEJNY –
+    //      podle AKTUÁLNÍHO způsobu vrácení, ne zděděná z prodeje (shodou okolností stejná,
+    //      protože hotovost je taky kontaktní) ──
     res = await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'jedn-vratka-1', prodej_id: (await q('SELECT id FROM prodejna_prodeje ORDER BY id DESC LIMIT 1'))[0].id, castka: 1000, zpusob_vraceni: 'hotovost', polozky: [vratit(1)] } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.deepEqual(await jednotkaUdalosti('vratka', res.body.id), [['11', 'POKL-1', -1000]], 'vratka dědí jednotku prodejny z původního prodeje');
+    assert.deepEqual(await jednotkaUdalosti('vratka', res.body.id), [['11', 'POKL-1', -1000]], 'vratka hotově = jednotka prodejny (aktuální místo vrácení)');
+
+    // ── 3b) Druhý prodej (Sandál), peníze vrácené PŘEVODEM (na dálku): dobrovolná evidence
+    //      (docs/eet-rozhodnuti.md oddíl 7, str. 25) platí dál, ale jednotka je E-SHOP, protože
+    //      TOHLE vrácení proběhlo na dálku – kdyby se kontaktnost dědila z prodeje (jako dřív),
+    //      vyšla by chybně PRODEJNA i tady ──
+    res = await prodat({ klic: 'jedn-prodej-2', platba: 'hotovost', polozky: [polozka(2, 500)] });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(await jednotkaUdalosti('prodej', res.body.id), [['11', 'POKL-1', 500]]);
+    const prodej2Id = (await q('SELECT id FROM prodejna_prodeje ORDER BY id DESC LIMIT 1'))[0].id;
+    res = await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'jedn-vratka-prevod-1', prodej_id: prodej2Id, castka: 500, zpusob_vraceni: 'prevod', polozky: [vratit(2)] } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(await jednotkaUdalosti('vratka', res.body.id), [['712161', 'ESHOP-1', -500]],
+      'vratka převodem = jednotka e-shopu (aktuální místo vrácení), i když prodej byl kontaktní u pultu');
 
     // ── 4) Poukaz KOUPENÝ v e-shopu (čeká na platbu, zatím žádná událost), aktivovaný
     //      AŽ hotovostí u pultu: dopadá na PRODEJNU, přestože zakoupeno_kde='eshop' ──
@@ -131,10 +151,12 @@ test('PostgreSQL EET: dvě jednotky (prodejna/e-shop) podle skutečného přijet
   }
 });
 
-// Storno/vratka musí zdědit jednotku PŮVODNÍ události (přes eet_udalosti_radky), ne ji
-// počítat znovu z kontaktni + AKTUÁLNÍ konfigurace – jinak by se oprava rozešla s tím, co
-// opravuje, pokud se mezitím změní konfigurace (jiná pokladna, nová e-shop jednotka apod.).
-test('PostgreSQL EET: storno/vratka drží jednotku původní události i po změně aktuální konfigurace', { skip: preskocit, timeout: 60000 }, async () => {
+// SKUTEČNÁ vratka se řídí AKTUÁLNÍ konfigurací (místem, kde k vrácení došlo TEĎ), i když se
+// konfigurace mezitím od prodeje změnila (Metodický pokyn EET 2.0 str. 50) - na rozdíl od
+// OPRAVY chybně zapsané operace (storno_prijmu/storno_vraceni/storno_cerpani), která dál
+// dědí jednotku PŮVODNÍ události beze změny (metodicky neověřeno, mimo rozsah téhle úpravy).
+// Jednou uložená jednotka je pak neměnná i přes opakované odeslání frontou po výpadku.
+test('PostgreSQL EET: skutečná vratka se řídí AKTUÁLNÍ konfigurací (místem vrácení), ne tou, kterou měl původní prodej', { skip: preskocit, timeout: 60000 }, async () => {
   const { Client, Pool } = require('pg');
   const admin = new Client({ connectionString: URL_DB });
   await admin.connect();
@@ -188,12 +210,28 @@ test('PostgreSQL EET: storno/vratka drží jednotku původní události i po zm�
     const konfigJiny = konfigTest({ jednotkaProdejna: { idProvoz: '99999999', idPokl: 'POKL-JINA' }, jednotkaEshop: { idProvoz: '712161', idPokl: 'ESHOP-JINY' } });
     udalosti.nastavitKonfiguraci(konfigJiny);
 
-    // ── 3) Vratka TÉHOŽ prodeje pod ZMĚNĚNOU konfigurací musí přesto nést PŮVODNÍ jednotku
-    //      ('11'/'POKL-1'), ne tu aktuální ('99999999'/'POKL-JINA') – jde o totéž doklad u FS ──
+    // ── 3) Vratka TÉHOŽ prodeje pod ZMĚNĚNOU konfigurací hotově u pultu musí nést jednotku
+    //      SOUČASNÉ konfigurace ('99999999'/'POKL-JINA'), NE tu, kterou měl původní prodej
+    //      ('11'/'POKL-1') – vrácení probíhá teď, u téhle pokladny ──
     res = await zavolat(prodejna, 'post', '/vratky', { body: { klic: 'zmena-vratka-1', prodej_id: prodejId, castka: 1000, zpusob_vraceni: 'hotovost', polozky: [{ produkt_id: 1, velikost: '24', pocet: 1 }] } });
     assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.deepEqual(await jednotkaUdalosti('vratka', res.body.id), [['11', 'POKL-1', -1000]],
-      'vratka po změně konfigurace musí zdědit jednotku PŮVODNÍ události, ne přepočítat z aktuální konfigurace');
+    assert.deepEqual(await jednotkaUdalosti('vratka', res.body.id), [['99999999', 'POKL-JINA', -1000]],
+      'vratka po změně konfigurace musí nést jednotku SOUČASNÉHO místa vrácení, ne tu, kterou měl původní prodej');
+
+    // ── 4) Opakované odesílání frontou (výpadek, pak retry) – jednotka uložená v bodě 3
+    //      ('99999999'/'POKL-JINA') zůstává NEMĚNNÁ přes víc pokusů, i přes fronta.odeslatIhned
+    //      (NEMENNE + DB trigger), stejně jako u prodeje v jiném testu téhle sady ──
+    const { Fronta } = require('../lib/eetFronta');
+    const tichyLog = { log() {}, warn() {}, error() {} };
+    const fs1 = falesnyFs({ scenare: ['timeout', 'ok'] });
+    const fronta = new Fronta({ db: pool, konfig: konfigJiny, transport: fs1.transport, log: tichyLog, zamekMs: 500 });
+    const vratkaUdalost = (await q("SELECT id FROM eet_udalosti WHERE zdroj_typ = 'vratka' ORDER BY id LIMIT 1"))[0];
+    await fronta.odeslatIhned([vratkaUdalost.id], { cekatMs: 3000 });
+    await q('UPDATE eet_udalosti SET dalsi_pokus_at = now() WHERE id = $1', [vratkaUdalost.id]);
+    await fronta.odeslatIhned([vratkaUdalost.id], { cekatMs: 3000 }); // 2. pokus po timeoutu
+    const po = (await q('SELECT id_provoz, id_pokl, stav FROM eet_udalosti WHERE id = $1', [vratkaUdalost.id]))[0];
+    assert.deepEqual([po.id_provoz, po.id_pokl], ['99999999', 'POKL-JINA'], 'jednotka vratky se při retry nepřepočítává podle nejnovější konfigurace');
+    assert.equal(po.stav, 'potvrzeno');
 
     console.log = puvodniLog;
   } finally {
