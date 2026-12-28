@@ -21,7 +21,11 @@ DRZET_DNI="${DRZET_DNI:-60}"
 MIN_PONECHAT="${MIN_PONECHAT:-14}"
 RCLONE_TIMEOUT="${RCLONE_TIMEOUT:-600}"
 VZOR='detskekrucky-vps02-*.sql.gz.aes'
+OAUTH_VZOR='oauth2?:|invalid_grant|token expired|couldn.t fetch token|unauthorized_client|token.*revoked'
 
+mkdir -p "$ZALOHA_KOREN"
+cd "$ZALOHA_KOREN" 2>/dev/null && { touch .env; source ./.env; }
+source "$(dirname "$0")/upozorneni-vps02.sh"
 loguj() { echo "$(date '+%Y-%m-%d %H:%M:%S') disk: $*"; }
 
 if ! command -v rclone >/dev/null 2>&1; then
@@ -41,10 +45,23 @@ fi
 
 ls "$ADRESAR"/$VZOR >/dev/null 2>&1 || { loguj "CHYBA: na serveru neni zadna zaloha k nahrani"; exit 1; }
 
-if ! timeout "$RCLONE_TIMEOUT" rclone copy "$ADRESAR" "$DRIVE_CIL" --include "$VZOR" 2>/dev/null; then
-  loguj "CHYBA: nahrani na Google Drive selhalo (zkusi se znovu pri dalsim behu)"
+CHYBOVY_VYSTUP=$(mktemp)
+if ! timeout "$RCLONE_TIMEOUT" rclone copy "$ADRESAR" "$DRIVE_CIL" --include "$VZOR" 2>"$CHYBOVY_VYSTUP"; then
+  if grep -qiE "$OAUTH_VZOR" "$CHYBOVY_VYSTUP"; then
+    loguj "CHYBA: nahrani selhalo kvuli prihlaseni (OAuth) ke Google Disku"
+    upozornit oauth_vps02 chyba "přihlášení ke Google Disku (VPS02)" \
+      "Nahrání zálohy na Google Disk selhalo kvůli přihlášení (OAuth) - token pravděpodobně vypršel nebo byl odvolán. Je potřeba se znovu přihlásit přímo na serveru: rclone config reconnect gdrive: (nebo rclone config)."
+  else
+    loguj "CHYBA: nahrani na Google Drive selhalo (zkusi se znovu pri dalsim behu)"
+    upozornit nahrani_vps02 chyba "nahrání zálohy na Google Disk (VPS02)" \
+      "Nahrání zálohy na Google Disk selhalo (ne přihlášení - spíš výpadek spojení nebo přístupu k Disku). Zkusí se znovu při dalším běhu."
+  fi
+  rm -f "$CHYBOVY_VYSTUP"
   exit 1
 fi
+rm -f "$CHYBOVY_VYSTUP"
+upozornit oauth_vps02 ok "přihlášení ke Google Disku (VPS02)" "Nahrání na Google Disk proběhlo, přihlášení (OAuth) funguje."
+upozornit nahrani_vps02 ok "nahrání zálohy na Google Disk (VPS02)" "Nahrání zálohy na Google Disk proběhlo v pořádku."
 
 # ── mazani starych kopii na Disku ──
 if ! VYPIS=$(timeout "$RCLONE_TIMEOUT" rclone lsf "$DRIVE_CIL" --include "$VZOR" 2>/dev/null); then

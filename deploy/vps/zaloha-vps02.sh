@@ -20,6 +20,7 @@ DBNAME="${DBNAME:-dk_kopie_20261228}"
 mkdir -p "$ZALOHA_KOREN"
 cd "$ZALOHA_KOREN"
 touch .env; source ./.env
+source "$(dirname "$0")/upozorneni-vps02.sh"
 
 HESLO="$ZALOHA_KOREN/.heslo-sifrovani"
 ADRESAR="$ZALOHA_KOREN/zalohy"
@@ -35,6 +36,8 @@ selhani() {
   trap - ERR
   uklid
   echo "$(date '+%Y-%m-%d %H:%M:%S') CHYBA: zaloha $DATUM se nevytvorila (krok: $KROK, kod $kod)" >&2
+  upozornit zaloha_vps02 chyba "denní záloha na VPS02 se nevytvořila" \
+    "Denní záloha databáze VPS02 ($DATUM) se nevytvořila. Krok: $KROK (kód $kod)."
   exit 1
 }
 trap selhani ERR
@@ -59,11 +62,12 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') OK: $(basename "$SOUBOR") (${VELIKOST_KB} kB,
 KROK="mazání záloh starších 30 dní"
 find "$ADRESAR" -name 'detskekrucky-vps02-*.sql.gz.aes' -mtime +30 -delete
 trap - ERR
+upozornit zaloha_vps02 ok "denní záloha na VPS02" "Denní záloha databáze VPS02 ($DATUM, ${VELIKOST_KB} kB) proběhla v pořádku."
 
 # Kopie mimo server (vlastni skript, vlastni slozka na Disku). Selhani zalohu nerusi -
-# hodinovy cron nahrani zopakuje.
+# hodinovy cron nahrani zopakuje; upozorneni na selhani resi samo nahrat-na-disk-vps02.sh.
 if [ -x "$(dirname "$0")/nahrat-na-disk-vps02.sh" ]; then
   "$(dirname "$0")/nahrat-na-disk-vps02.sh" || echo "$(date '+%Y-%m-%d %H:%M:%S') kopie na Google Drive se zatim nepodarila, zkusi se znovu za hodinu"
 fi
 
-echo "Hotovo. E-mailové upozornění zatím NENÍ zapojené (CIL_EMAIL/RESEND_API_KEY v .env chybí - záměrně, test/příprava)."
+echo "Hotovo."
