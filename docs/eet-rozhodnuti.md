@@ -164,17 +164,28 @@ Celková tržba se nemění, posune se jen `urceno_cerp_zuct`.
 
 ## 5. Další otevřené body (provoz)
 
-- **POK na účtence:** zatím se netiskne, POK je vidět jen v administraci (Účetnictví → EET
-  a historie prodejů). Potřeba je zjistit, jestli zákon nebo vyhláška vyžaduje údaj z EET na
-  účtence, a podle toho rozhodnout.
+- **POK na účtence:** aktuální stav (shoduje se s `CLAUDE.md`) – POK se na účtence netiskne,
+  je vidět jen v administraci (Účetnictví → EET a historie prodejů, `docs/nasazeni-eet.md`
+  „pokladna ukáže POK“). Jde ale zatím o PROVOZNÍ volbu implementace, ne o uzavřenou právní
+  otázku: `docs/eet-krok3.md` bod 4 otevřených otázek ji stále vede jako nevyřešenou – „zda
+  zákon nebo vyhláška vyžaduje údaj z EET na účtence“ se zatím neověřilo. Dokud se to
+  neověří, nejde tvrdit, že je tím legislativně vyřešeno; pro samotné zapnutí produkce to ale
+  není blokující (žádný zákon tisk POK výslovně NEPŘIKAZUJE jako podmínku evidence tržby –
+  nedoloženo, jen převažující výklad), takže netřeba čekat na kód, jen si ponechat otevřené.
 - **Produkční identita:**
   - EIČ majitelky (podle toho, zda má DIČ, jinak CZ + RČ nebo VČP z DIS+),
   - číslo evidenční jednotky provozovny v Hulíně z DIS+,
   - označení pokladny,
   - pokladní certifikát z CA EET (DIS+).
-- **Platby zapsané mimo prodejnu:** kontaktní platba se smí zapisovat jen tam, kde skutečně
-  proběhla (evidenční jednotka = provozovna). Je potřeba ověřit, že admin mimo prodejnu
-  kontaktní platby nezapisuje.
+- **Platby zapsané mimo prodejnu: OVĚŘENO** – kontaktní platba se smí zapisovat jen tam, kde
+  skutečně proběhla (evidenční jednotka = provozovna). V adminu (`admin.html`, volná platba
+  v Účetnictví → Platby a dobírky) nemá výběr okolností (`<select id="vpKontakt">`) výchozí
+  hodnotu a odeslání bez výběru u karty/QR/převodu blokuje chyba (`CHYBA_KONTAKT`); u hotovosti
+  jde vždy jen o osobní kontakt (pole se skryje, server zadání „na dálku“ u hotovosti i tak
+  tvrdě odmítne). Server (`routes/evidencePlateb.js` `POST /volna`, `urcitKontakt` v
+  `lib/evidencePlateb.js`) výslovnou volbu respektuje – „na dálku“ u karty/QR/převodu žádnou
+  tržbu u pultu nevytvoří. Ověřeno testy `test/admin-platby.test.js` a
+  `test/volna-platba-kontakt-postgres.test.js` (2026-12-28).
 
 ## 6. Okolnosti platby a vratky (etapy 1–3A, 2026-12) – právně NEOVĚŘENO
 
