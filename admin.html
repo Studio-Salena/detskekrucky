@@ -3340,9 +3340,19 @@ async function nacistEet() {
     const k = s.konfigurace || {};
     const prostredi = document.getElementById('eetProstredi');
     prostredi.style.display = '';
+    const jednotkaText = k2 => escH(k2.id_provoz) + ' · pokladna ' + escH(k2.id_pokl);
+    const eshopJinyNezProdejna = k.id_provoz_eshop !== k.id_provoz || k.id_pokl_eshop !== k.id_pokl;
+    const jednotkyText = k2 => ' · evidenční jednotka (prodejna) ' + jednotkaText(k2)
+      + (eshopJinyNezProdejna ? ' · evidenční jednotka (e-shop) ' + jednotkaText({ id_provoz: k2.id_provoz_eshop, id_pokl: k2.id_pokl_eshop })
+        : ' · e-shop: stejná jednotka jako prodejna (proměnné pro druhou jednotku nenastavené)');
+    const dohledText = s.dohled
+      ? 'Dohled: ' + (s.dohled.bezi ? 'běží (kontrola každých ' + s.dohled.interval_min + ' min, ' + (s.dohled.jen_log ? 'jen log serveru – bez e-mailu' : 'e-mail ' + s.dohled.prijemci + '×') + ')' : 'zastavený')
+        + (s.dohled.posledni_kontrola ? ', poslední kontrola ' + stariText(Math.round((Date.now() - new Date(s.dohled.posledni_kontrola)) / 1000)) : '')
+        + (s.dohled.chyba ? ' – ⚠️ ' + escH(s.dohled.chyba) : '')
+      : 'Dohled: neběží (server ho nespustil)';
     prostredi.innerHTML = s.ceka_na_zapnuti
       ? '✅ <strong>EET je připravené, ale ještě NEZAPNUTÉ</strong> – zatím se nic neeviduje.'
-        + '<br>EIČ ' + escH(k.eic) + ' · evidenční jednotka ' + escH(k.id_provoz) + ' · pokladna ' + escH(k.id_pokl)
+        + '<br>EIČ ' + escH(k.eic) + jednotkyText(k)
         + ' · certifikát platí do ' + escH(new Date(k.cert_platny_do).toLocaleDateString('cs-CZ'))
         + '<br>Nejdřív zkuste „🔌 Ověřit spojení“. Pak evidenci zapněte – od toho okamžiku se každá tržba u pultu odešle do EET.'
         + ' <strong>Zapnutí je jednorázové a z administrace nejde vrátit.</strong>'
@@ -3350,11 +3360,11 @@ async function nacistEet() {
       : eetZapnuto
       ? (k.zapnuti_v_adminu && k.produkce_od ? '<strong>Evidence tržeb běží od ' + escH(new Date(k.produkce_od).toLocaleString('cs-CZ')) + '.</strong><br>' : '')
         + '<strong>Prostředí:</strong> ' + (k.testovaci ? '🧪 Playground (TEST – POK neplatí jako evidence)' : escH(k.prostredi))
-        + ' · EIČ ' + escH(k.eic) + ' · evidenční jednotka ' + escH(k.id_provoz) + ' · pokladna ' + escH(k.id_pokl)
+        + ' · EIČ ' + escH(k.eic) + jednotkyText(k)
         + ' · certifikát platí do ' + escH(new Date(k.cert_platny_do).toLocaleDateString('cs-CZ'))
         + (s.posledni_pokus ? '<br><strong>Poslední pokus:</strong> ' + escH(new Date(s.posledni_pokus.zahajeno).toLocaleString('cs-CZ')) + ' – ' + escH(s.posledni_pokus.vysledek || 'probíhá')
           + (s.posledni_pokus.overeni ? ' (ověřovací mód)' : '') + (s.posledni_pokus.text_chyby ? ' – ' + escH(s.posledni_pokus.text_chyby) : '') : '')
-        + (s.fronta ? '<br><strong>Odesílání:</strong> ' + (s.fronta.bezi ? 'běží' : 'zastavené') + (s.fronta.posloucha ? ', okamžité' : ', jen po intervalech') + (s.fronta.chyba_behu ? ' – ' + escH(s.fronta.chyba_behu) : '') : '')
+        + (s.fronta ? '<br><strong>Odesílání:</strong> ' + (s.fronta.bezi ? 'běží' : 'zastavené') + (s.fronta.posloucha ? ', okamžité' : ', jen po intervalech') + (s.fronta.chyba_behu ? ' – ' + escH(s.fronta.chyba_behu) : '') + ' · ' + dohledText : '<br>' + dohledText)
       : '<strong>EET je vypnuté</strong> (nenastavené EET_PROSTREDI) – nic se neeviduje ani neodesílá.' + (s.chyba_konfigurace ? '<br>⚠️ ' + escH(s.chyba_konfigurace) : '');
     document.getElementById('eetUpozorneni').innerHTML = (s.upozorneni || []).map(t => '<div class="error-msg">⚠️ ' + escH(t) + '</div>').join('');
     const p = s.pocty || {};
