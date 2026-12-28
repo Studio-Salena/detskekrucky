@@ -43,7 +43,10 @@ if command -v certbot >/dev/null; then
 else selhani certbot "nenalezen"; fi
 
 echo "== Služba detskekrucky =="
-if systemctl list-unit-files 2>/dev/null | grep -q '^detskekrucky\.service'; then
+# Zachytit výstup do proměnné (ne přímo do roury) - "grep -q" na velkém výstupu umí SIGPIPE
+# zdrojový příkaz zabít dřív, než doběhne, a pod "pipefail" by to pak vypadalo jako chyba.
+jednotky=$(systemctl list-unit-files 2>/dev/null)
+if grep -q '^detskekrucky\.service' <<< "$jednotky"; then
   systemctl is-enabled detskekrucky 2>&1 | sed 's/^/enabled: /'
   systemctl is-active detskekrucky 2>&1 | sed 's/^/active:  /'
 else echo "(služba zatím nezavedena - krok 2 ještě neproběhl)"; fi
@@ -57,7 +60,9 @@ else echo "(authorized_keys pro dk-nasazeni zatím nenastaven - krok 3 ještě n
 fi
 
 echo "== Zálohování =="
-if [ -d /etc/detskekrucky ] && sudo crontab -u root -l 2>/dev/null | grep -qi backup; then
+# Cron úloha může být v osobním crontabu roota, nebo (jako na VPS02/web-srv-01) v /etc/cron.d/.
+cron_vystup=$( { sudo crontab -u root -l 2>/dev/null; cat /etc/cron.d/*detskekrucky* 2>/dev/null; } )
+if [ -d /etc/detskekrucky ] && grep -Eqi 'zaloh|backup' <<< "$cron_vystup"; then
   radek "cron zálohy" "nalezen"
 else echo "(zálohování zatím nezřízeno - krok 2.5)"; fi
 
