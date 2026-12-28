@@ -74,8 +74,10 @@ const OTISKOVANE = [...FINANCNI_TABULKY, ...EVIDENCE_BEZE_ZMENY];
 const POVINNE_PO_MIGRACI = ['platby', 'platby_prirazeni', 'platby_prirazeni_storna', 'kredit_pohyby', 'kredit_vklady', 'kredit_casti',
   'kredit_vklady_zdroje', 'dobirky', 'dobirky_vyuctovani', 'operace_klice', 'prodejna_klice', 'eet_udalosti',
   'eet_udalosti_radky', 'eet_pokusy', 'eet_provoz', 'eet_dohled'];
-// EET (krok 3): migrace jen zakládá tabulky – nic nezapíná, nic zpětně neeviduje
-const EET_PRAZDNE_PO_MIGRACI = ['eet_udalosti', 'eet_udalosti_radky', 'eet_pokusy', 'eet_provoz'];
+// EET (krok 3): migrace jen zakládá tabulky – nic nezapíná, nic zpětně neeviduje. Produkce
+// už může mít řádky z ručního „Ověřit spojení“ (ověřovací mód, bez POK, bez vazby na doklad) -
+// porovnává se počet před/po migraci, migrace sama nesmí nic přidat.
+const EET_BEZE_ZMENY_PO_MIGRACI = ['eet_udalosti', 'eet_udalosti_radky', 'eet_pokusy', 'eet_provoz'];
 const EET_TRIGGERY = ['eet_udalosti_nemenna', 'eet_udalosti_vznik', 'eet_provoz_nemenny', 'eet_pokusy_jednou'];
 const chyby = { chybejici_povinne: [], chybejici_po_migraci: [], chyby_dotazu: [], chyby_migrace: [], rozdily_dat: [] };
 // Dotaz, jehož chyba znamená neúspěch ověření (nesmí se jen vypsat vedle výsledku)
@@ -155,6 +157,10 @@ async function spustitMigrace(kolo) {
   const sloupcePred = {};
   for (const t of OTISKOVANE) if (await existuje(t)) sloupcePred[t] = await sloupce(t);
   const pred = await snimek(sloupcePred, 'před');
+  const eetPred = {};
+  for (const t of EET_BEZE_ZMENY_PO_MIGRACI) {
+    if (await existuje(t)) eetPred[t] = await bezpecne(`počet ${t} (před)`, async () => Number((await pool.query(`SELECT COUNT(*) n FROM ${t}`)).rows[0].n));
+  }
   const migrace1 = await spustitMigrace(1);
   const migrace2 = await spustitMigrace(2);
   for (const m of [migrace1, migrace2]) for (const c of m.chyby) chyby.chyby_migrace.push(`kolo ${m.kolo}: ${c}`);
@@ -181,10 +187,10 @@ async function spustitMigrace(kolo) {
   // Tabulka, která před migrací neexistovala, musí zůstat prázdná (pred = 0)
   if (EVIDENCE_BEZE_ZMENY.some(t => nove[t] > (pred.obsah[t] ? pred.obsah[t].pocet : 0))) chyby.rozdily_dat.push('migrace vytvořila platby nebo vklady kreditu - historie se nemá doplňovat');
   const eet = {};
-  for (const t of EET_PRAZDNE_PO_MIGRACI) {
+  for (const t of EET_BEZE_ZMENY_PO_MIGRACI) {
     if (!(await existuje(t))) continue;
     eet[t] = await bezpecne(`počet ${t}`, async () => Number((await pool.query(`SELECT COUNT(*) n FROM ${t}`)).rows[0].n));
-    if (eet[t] > 0) chyby.rozdily_dat.push(`migrace zapsala do ${t} ${eet[t]} řádků – EET se nesmí zapnout ani zpětně evidovat`);
+    if (eet[t] > (eetPred[t] || 0)) chyby.rozdily_dat.push(`migrace zapsala do ${t} ${eet[t] - (eetPred[t] || 0)} řádků – EET se nesmí zapnout ani zpětně evidovat`);
   }
   const triggery = await bezpecne('triggery EET', async () => (await pool.query(
     "SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgname = ANY($1::text[]) AND tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace = current_schema()::regnamespace)", [EET_TRIGGERY])).rows.map(r => r.tgname), []);
@@ -200,7 +206,7 @@ async function spustitMigrace(kolo) {
     povinne_tabulky: POVINNE, volitelne_tabulky: VOLITELNE.map(t => ({ tabulka: t, existuje: !!sloupcePred[t] })),
     migrace: [migrace1, migrace2], odeslane_emaily: odeslane,
     soucty_pred: pred.soucty, soucty_po: po.soucty, soucty_shodne: souctyShodne,
-    nove_tabulky_radky: nove, eet_po_migraci: eet, eet_triggery: triggery, pokusy_o_sit: pokusySit,
+    nove_tabulky_radky: nove, eet_pred_migraci: eetPred, eet_po_migraci: eet, eet_triggery: triggery, pokusy_o_sit: pokusySit,
     kontrola_evidence: {
       poznamka: 'Doklady MIMO ROZSAH nejsou spárované - jen vznikly před evidencí plateb a nekontrolují se.',
       od: k.od, v_rozsahu: k.v_rozsahu, mimo_rozsah: k.mimo_rozsah, ceka_na_platbu: k.ceka_na_platbu, rozdily: k.rozdily
@@ -216,7 +222,7 @@ async function spustitMigrace(kolo) {
   } else {
     console.log('OVĚŘENÍ PROŠLO');
     console.log(`  obsah dosavadních finančních sloupců beze změny, účetní součty shodné, e-maily 0, síťová spojení 0`);
-    console.log(`  EET: tabulky a ochranné triggery založené, žádná událost ani počátek provozu (nic nezapnuto)`);
+    console.log(`  EET: tabulky a ochranné triggery založené, migrace sama nic nepřidala (před: ${JSON.stringify(eetPred)}, po: ${JSON.stringify(eet)})`);
     console.log(`  mimo rozsah kontroly (starší doklady bez evidence, NEspárované): ${JSON.stringify(k.mimo_rozsah)}`);
   }
   console.log(`Kopie: ${cil.hostname}/${nazevDb}`);
