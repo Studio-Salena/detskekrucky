@@ -1,6 +1,11 @@
 # Stěhování webu a backendu na Forpsi VPS
 
-Stav 19. 12. 2026: **připraveno v kódu, na serveru zatím nic.** Hesla ani klíče sem nepatří.
+Stav 29. 12. 2026: **Krok 0 se na produkci ještě NEPROVEDL** – `api.detskekrucky.cz` v DNS u Forpsi
+zatím neexistuje (NXDOMAIN, ověřeno přímo na autoritativních serverech), živý e-shop/admin (`main`,
+GitHub Pages) pořád volají backend přímo přes `https://detskekrucky1.onrender.com/api`. Větev
+`vps-prep` už má kód přepnutý na `api.detskekrucky.cz` a VPS02 připravený, ale nic z toho není na
+`main` ani nasazené – nejdřív musí doopravdy proběhnout Krok 0, pak teprve zbytek. Hesla ani klíče
+sem nepatří.
 
 Dnes: web = GitHub Pages, backend = Render, databáze = PostgreSQL v Dockeru na sdíleném
 serveru `web-srv-01` (tam běží i Rezzum a Studio Salena).
