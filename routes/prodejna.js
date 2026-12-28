@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const pool = require('../db/pool');
 const { pripravit } = require('../lib/startServeru');
@@ -93,6 +94,19 @@ async function initTabulky() {
         popis TEXT NOT NULL,
         puvodni JSONB,
         vytvoreno TIMESTAMPTZ DEFAULT NOW()
+      );
+      -- Ochrana proti duplicitní opravě ceny položky (2026-12-23): klic = identifikátor
+      -- JEDNOHO pokusu o opravu z adminu (UUID z prohlížeče, generuje se při otevření
+      -- formuláře, ne při každém odeslání). otisk = otisk opravovaných údajů (účtenka,
+      -- index položky, nová cena) - stejný klic s JINÝM obsahem je 409, stejný klic se
+      -- stejným obsahem vrátí uložený výsledek (vysledek) beze změny (opakovane:true).
+      -- Primární klíč = jediná pojistka, funguje i bez evidence plateb/EET.
+      CREATE TABLE IF NOT EXISTS prodejna_oprav_klice (
+        klic TEXT PRIMARY KEY,
+        otisk TEXT NOT NULL,
+        prodej_id INTEGER,
+        vysledek JSONB,
+        vytvoreno TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `);
     console.log('Prodejna a vratky tabulky OK');
@@ -244,24 +258,44 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-// PUT /api/prodejna/:id/polozka-cena { index, cena } – dodatečná oprava ceny jedné
-// už uložené položky (zapomenutá/špatná cena na pokladně). Mění jen cenu a z ní
+// PUT /api/prodejna/:id/polozka-cena { index, cena, oprava_klic } – dodatečná oprava ceny
+// jedné už uložené položky (zapomenutá/špatná cena na pokladně). Mění jen cenu a z ní
 // dopočítané mezisoucet/celkem, počet kusů ani produkt se nemění, sklad se nehýbe
 // (už proběhl při prodeji). Evidence plateb (lib/evidencePlateb.js) se opraví
 // stejným způsobem jako při změně platby nebo převodu na výměnu: původní příjem
 // (pokud existoval) se stornuje a zapíše se nový ve správné výši. Nejde použít
 // u účtenky placené nebo zápočtené poukazem/výměnou - tam by se cena rozešla
 // s hodnotou poukazu/zápočtu, který už byl spočítaný a případně vyčerpaný.
+//
+// oprava_klic (UUID z prohlížeče, vygenerovaný při otevření formuláře) chrání proti
+// duplicitní opravě (dvojklik/retry): prodejna_oprav_klice je primární ochrana, funguje
+// nezávisle na EET. Stejný klic+stejné údaje (otisk) = vrátí už uložený výsledek beze
+// změny, stejný klic s JINÝMI údaji = 409. Celý zápis je v jedné transakci, takže
+// neúspěšný pokus (404/409/400) klic nezabere - ROLLBACK vrátí i jeho vložení.
 router.put('/:id/polozka-cena', async (req, res) => {
   const id = Number(req.params.id);
   const index = Number(req.body && req.body.index);
   const cena = Number(req.body && req.body.cena);
+  const opravaKlic = String((req.body && req.body.oprava_klic) || '');
   if (!Number.isInteger(id)) return res.status(400).json({ chyba: 'Neplatné číslo účtenky.' });
   if (!Number.isInteger(index) || index < 0) return res.status(400).json({ chyba: 'Neplatný index položky.' });
   if (!Number.isFinite(cena) || cena < 0 || cena > 1e6) return res.status(400).json({ chyba: 'Neplatná cena.' });
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(opravaKlic)) return res.status(400).json({ chyba: 'Chybí platný identifikátor opravy – obnovte stránku.' });
+  const otisk = crypto.createHash('sha256').update(JSON.stringify({ id, index, cena: kc(cena) })).digest('hex');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const vlozeno = (await client.query(
+      'INSERT INTO prodejna_oprav_klice (klic, otisk, prodej_id) VALUES ($1,$2,$3) ON CONFLICT (klic) DO NOTHING RETURNING klic',
+      [opravaKlic, otisk, id]
+    )).rows[0];
+    if (!vlozeno) {
+      const drivejsi = (await client.query('SELECT otisk, vysledek FROM prodejna_oprav_klice WHERE klic = $1', [opravaKlic])).rows[0];
+      await client.query('ROLLBACK');
+      if (!drivejsi || drivejsi.otisk !== otisk) return res.status(409).json({ chyba: 'Tento identifikátor opravy už byl použit s jinými údaji – obnovte stránku.' });
+      if (drivejsi.vysledek) return res.json({ ...drivejsi.vysledek, opakovane: true });
+      return res.status(409).json({ chyba: 'Tahle oprava se právě zpracovává – zkuste to prosím za chvíli.' });
+    }
     const prodej = (await client.query('SELECT * FROM prodejna_prodeje WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!prodej) { await client.query('ROLLBACK'); return res.status(404).json({ chyba: 'Prodej nenalezen.' }); }
     if (eetZamek.jeZamceny(prodej.vytvoreno) || await evidence.maUdalostEet(client, 'prodej', id)) {
@@ -280,7 +314,7 @@ router.put('/:id/polozka-cena', async (req, res) => {
     if (sleva > mezisoucet) { await client.query('ROLLBACK'); return res.status(409).json({ chyba: 'Nová cena je nižší než zadaná sleva na účtence – opravte nejdřív slevu.' }); }
     const celkem = kc(mezisoucet - sleva);
 
-    const klic = `oprava-ceny:${id}:${index}:${Date.now()}`;
+    const klic = `oprava-ceny:${opravaKlic}`;
     const poznamka = `Oprava ceny položky #${index + 1} u účtenky #${id} (${puvodniCena} → ${kc(cena)} Kč)`;
     const storna = await evidence.stornovatPrijmy(client, { zdroj_typ: 'prodej', zdroj_id: id, klicPrefix: klic, poznamka });
     if (celkem > 0) {
@@ -299,6 +333,7 @@ router.put('/:id/polozka-cena', async (req, res) => {
     )).rows[0];
     await client.query('INSERT INTO prodejna_opravy (prodej_id, popis, puvodni) VALUES ($1,$2,$3)',
       [id, poznamka, JSON.stringify({ polozky: prodej.polozky, mezisoucet: prodej.mezisoucet, celkem: prodej.celkem })]);
+    await client.query('UPDATE prodejna_oprav_klice SET vysledek = $2 WHERE klic = $1', [opravaKlic, JSON.stringify(novy)]);
     await client.query('COMMIT');
     res.json(novy);
   } catch (err) {

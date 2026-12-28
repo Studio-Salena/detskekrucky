@@ -43,3 +43,13 @@ test('Kontrola plateb rozlišuje doklady mimo rozsah (nejsou spárované)', () =
   assert.match(k, /mimo_rozsah/);
   assert.match(k, /NEJSOU tím spárované/);
 });
+
+test('ochrana proti nesprávnému zadání kontaktní platby mimo prodejnu: volba okolností u volné platby nemá výchozí hodnotu', () => {
+  // <select id="vpKontakt"> musí mít prázdnou první volbu - admin NESMÍ odeslat kartu/QR/převod
+  // bez výslovného rozhodnutí, jestli peníze přišly u pultu, nebo na dálku
+  assert.match(html, /id="vpKontakt"[^>]*><option value="">— vyberte —<\/option>/);
+  // u hotovosti se pole okolností skrývá úplně (hotovost se eviduje vždy, "na dálku" nejde zvolit)
+  assert.match(funkce('hodnotaKontaktu'), /zp === 'hotovost'\) return undefined/);
+  // bez výběru u karty/QR/převodu se odeslání zablokuje srozumitelnou chybou, ne tichým odvozením
+  assert.match(funkce('zapsatVolnouPlatbu'), /if \(kontakt === ''\) \{ msg\.innerHTML = `<div class="error-msg">\$\{CHYBA_KONTAKT\}<\/div>`; return; \}/);
+});

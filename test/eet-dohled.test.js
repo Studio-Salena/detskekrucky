@@ -84,7 +84,8 @@ test('Dohled.kontrola(): anti-flood u kolísajícího počtu, eskalace, vyřeše
   const stav = { chyby: 1, stare: 3, nejstarsi: new Date('2026-01-10T10:00:00Z').toISOString() };
   const db = vytvoritFakeDb(stav);
   let ted = new Date('2026-01-10T12:00:00Z');
-  const konfig = { prostredi: 'produkce', testovaci: false, eic: '123', idProvoz: '1', idPokl: '1', certPlatnyDo: null };
+  const konfig = { prostredi: 'produkce', testovaci: false, eic: '123', idProvoz: '1', idPokl: '1',
+    jednotkaProdejna: { idProvoz: '1', idPokl: '1' }, jednotkaEshop: { idProvoz: '1', idPokl: '1' }, certPlatnyDo: null };
   const zachycene = [];
   let selhat = false;
   const dohled = new Dohled({
@@ -136,7 +137,8 @@ test('Dohled.kontrola(): bez příjemce jen log, žádný e-mail', async () => {
   const stav = { rozhodnuti: 1 };
   const db = vytvoritFakeDb(stav);
   const logy = [];
-  const konfig = { prostredi: 'produkce', testovaci: false, eic: '123', idProvoz: '1', idPokl: '1', certPlatnyDo: null };
+  const konfig = { prostredi: 'produkce', testovaci: false, eic: '123', idProvoz: '1', idPokl: '1',
+    jednotkaProdejna: { idProvoz: '1', idPokl: '1' }, jednotkaEshop: { idProvoz: '1', idPokl: '1' }, certPlatnyDo: null };
   const dohled = new Dohled({
     db, log: { log() {}, error() {}, warn: m => logy.push(m) }, ted: () => new Date('2026-01-10T12:00:00Z'),
     zdroj: () => ({ konfig, chybaKonfigurace: null, frontaBezi: true }),

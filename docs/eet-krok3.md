@@ -14,7 +14,8 @@ Znovu staženo **18. 11. 2026 10:46:47 UTC** (curl, HTTPS s ověřením TLS); p�
 
 | Dokument | Verze | URL | SHA-256 | Last-Modified | Porovnání s použitým |
 |---|---|---|---|---|---|
-| Formát a struktura údajů o evidované tržbě a popis datového rozhraní | 1.2 (25. 8. 2026) | [`EET_popis_rozhrani_v1.2.pdf`](https://eet.gov.cz/assets/cs/cmsmedia/pro-vyvojare/EET_popis_rozhrani_v1.2.pdf) | `c986e85686927e1e153aee0f33090fd6fda80d09b44e564d8b344dde729b1a1e` | Tue, 25 Aug 2026 14:15:30 GMT | shodný s použitým |
+| Formát a struktura údajů o evidované tržbě a popis datového rozhraní | 1.2 (25. 8. 2026) | [`EET_popis_rozhrani_v1.2.pdf`](https://eet.gov.cz/assets/cs/cmsmedia/pro-vyvojare/EET_popis_rozhrani_v1.2.pdf) | `c986e85686927e1e153aee0f33090fd6fda80d09b44e564d8b344dde729b1a1e` | Tue, 25 Aug 2026 14:15:30 GMT | nahrazeno 1.2b, viz níže |
+| Formát a struktura údajů o evidované tržbě a popis datového rozhraní | **1.2b (16. 12. 2026)** | [`EET_popis_rozhrani_v1.2b.pdf`](https://eet.gov.cz/assets/cs/cmsmedia/pro-vyvojare/EET_popis_rozhrani_v1.2b.pdf) | `201f254cb96f575f17e56c4b44f0a7908c0df111d981a52304c515614d6746da` | – | audit 17. 12. 2026: jen zpřesnění textu (kap. 2.2.3, 2.3.2, 3.1 – UTF-8/UTF-7 kódování, povolené HTTP metody), WSDL/XSD beze změny, kód beze změny vyhovuje |
 | Popis položek datové zprávy s příklady jejich vyplnění | 1.0 (5. 10. 2026) | [`EET_popis_polozek_datove_zpravy.pdf`](https://eet.gov.cz/assets/cs/cmsmedia/pro-vyvojare/EET_popis_polozek_datove_zpravy.pdf) | `de09d084688e871c639b2813ed30ba77e838667f16ec94604b6a3f4df2c3576f` | Mon, 12 Oct 2026 11:53:36 GMT | shodný s použitým |
 | XML schéma (namespace `http://fs.gov.cz/eet/schema/v4`) | 4.1 | [`EETXMLSchema.xsd`](https://eet.gov.cz/assets/cs/cmsmedia/pro-vyvojare/EETXMLSchema.xsd) | `83597d08520cbfab7e51145df9a765d5ca22e2f9a38644a468d695657c7a032a` | Mon, 22 Jun 2026 12:25:10 GMT | shodný s `test/fixtures/eet/EETXMLSchema.xsd` |
 | WSDL (SOAPAction `http://fs.gov.cz/eet/OdeslaniTrzby`) | 4.1 | [`EETServiceSOAP.wsdl`](https://eet.gov.cz/assets/cs/cmsmedia/pro-vyvojare/EETServiceSOAP.wsdl) | `df149c0bef4ac18c2a6e82116b6eb9bb17d29c055cb0821ac6d3885ec90faeb4` | Mon, 22 Jun 2026 12:25:10 GMT | shodný s `test/fixtures/eet/EETServiceSOAP.wsdl` |
@@ -196,7 +197,9 @@ Aktuální seznam: `docs/nasazeni-eet.md` a rozhodnutí `docs/eet-rozhodnuti.md`
    informací; doplnit `PROSTREDI.produkce` a povolit ho v konfiguraci i v CHECK databáze.
 3. Rozhodnout pravidla pro darovaný a nedoložený kredit a potvrdit s účetní zařazení dárkových
    poukazů (omezená síť) a datování opravných událostí volné platby.
-4. Zda a jak tisknout POK na účtenku (podklady kroku 3 to neřeší – doplnit podle zákona).
+4. ~~Zda a jak tisknout POK na účtenku~~ – VYŘEŠENO `docs/eet-rozhodnuti.md` bod 8: Metodický
+   pokyn EET 2.0 v1.0 (GFŘ, str. 48, kap. 7.1.2) potvrzuje, že tisk POK na účtence NENÍ povinný;
+   zůstává jen v administraci.
 5. Ověření migrace na skutečné kopii produkční databáze (zatím neprovedeno).
 6. Monitoring: upozornění mimo admin (např. e-mail) při neodeslané události blízko lhůty 48 h.
 7. Rozhodnout, zda je pokladnou jedno zařízení (`EET_ID_POKL`) i pro admin mimo prodejnu.

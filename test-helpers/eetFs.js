@@ -19,8 +19,11 @@ const PKI = {
 };
 
 function konfigTest(extra = {}) {
+  const idProvoz = '11', idPokl = 'POKL-1';
+  const jednotkaProdejna = { idProvoz, idPokl };
+  const jednotkaEshop = extra.jednotkaEshop || jednotkaProdejna;
   return { prostredi: 'test', testovaci: true, url: 'https://fs.test.invalid/eet', podpisCn: 'TEST FS EET', eic: 'CZ00000019',
-    idProvoz: '11', idPokl: 'POKL-1', timeout: 2000, certPem: PKI.poklCert, klicPem: PKI.poklKlic,
+    idProvoz, idPokl, jednotkaProdejna, jednotkaEshop, timeout: 2000, certPem: PKI.poklCert, klicPem: PKI.poklKlic,
     duveryhodneCa: [new crypto.X509Certificate(PKI.ca)], ...extra };
 }
 
