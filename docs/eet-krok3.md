@@ -197,7 +197,9 @@ Aktuální seznam: `docs/nasazeni-eet.md` a rozhodnutí `docs/eet-rozhodnuti.md`
    informací; doplnit `PROSTREDI.produkce` a povolit ho v konfiguraci i v CHECK databáze.
 3. Rozhodnout pravidla pro darovaný a nedoložený kredit a potvrdit s účetní zařazení dárkových
    poukazů (omezená síť) a datování opravných událostí volné platby.
-4. Zda a jak tisknout POK na účtenku (podklady kroku 3 to neřeší – doplnit podle zákona).
+4. ~~Zda a jak tisknout POK na účtenku~~ – VYŘEŠENO `docs/eet-rozhodnuti.md` bod 8: Metodický
+   pokyn EET 2.0 v1.0 (GFŘ, str. 48, kap. 7.1.2) potvrzuje, že tisk POK na účtence NENÍ povinný;
+   zůstává jen v administraci.
 5. Ověření migrace na skutečné kopii produkční databáze (zatím neprovedeno).
 6. Monitoring: upozornění mimo admin (např. e-mail) při neodeslané události blízko lhůty 48 h.
 7. Rozhodnout, zda je pokladnou jedno zařízení (`EET_ID_POKL`) i pro admin mimo prodejnu.
