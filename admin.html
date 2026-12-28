@@ -6995,6 +6995,89 @@ function tiskUctenkyData(prodej, cislo) {
   pw.document.close();
 }
 
+// Tisk dokladu o vratce (i historické, bez zpusob_vraceni) – jen čtení (vratkyData
+// + GET /poukazy/vratka/:id/kredit), žádný zápis. Opakovaný tisk tedy nic nemění:
+// ne evidenci, ne sklad, ne uzávěrku, nezakládá EET událost.
+async function tisknoutVratku(vratkaId) {
+  const v = vratkyData.find(x => x.id === vratkaId);
+  if (!v) return;
+  let kreditInfo = null;
+  if (v.objednavka_id && !v.prodej_id) {
+    try {
+      const d = await adminFetch(API + '/poukazy/vratka/' + vratkaId + '/kredit').then(r => r.ok ? r.json() : null);
+      kreditInfo = d ? d.vratka : null;
+    } catch (e) { kreditInfo = null; }
+  }
+  const prodejVymeny = v.vymena_prodej_id ? prodejnaData.find(p => p.id === v.vymena_prodej_id) : null;
+  tiskVratkyData(v, prodejVymeny, kreditInfo);
+}
+
+function tiskVratkyData(v, prodejVymeny, kreditInfo) {
+  const vymena = !!v.vymena_prodej_id;
+  const vracenoKredit = kreditInfo ? Number(kreditInfo.vraceno_kredit || 0) : 0;
+  const zbyvaVratit = kreditInfo ? Number(kreditInfo.zbyva_vratit || 0) : 0;
+  const pw = window.open('','_blank','width=400,height=600');
+  const datum = new Date(v.vytvoreno);
+  pw.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8">
+  <title>Vratka #${v.id}</title>
+  <style>
+    @page{ size:58mm auto; margin:0; }
+    *{ box-sizing:border-box; }
+    html,body{width:58mm}
+    body{font-family:'Courier New',Consolas,monospace;margin:0 auto;padding:0 1mm;width:48mm;font-size:13px;line-height:1.4;color:#000;font-weight:bold}
+    .center{text-align:center}
+    .logo{font-size:16px;font-weight:bold}
+    .divider{border-top:1px dashed #000;margin:6px 0}
+    .row{display:flex;justify-content:space-between;margin:2px 0}
+    .total{font-size:15px;font-weight:bold;border-top:1px solid #000;padding-top:4px;margin-top:4px}
+    .footer{text-align:center;font-size:12px;margin-top:10px}
+    @media print{body{padding:2mm 2mm}}
+  </style>
+  </head><body>
+  <div class="center">
+    <div class="logo">Dětské krůčky</div>
+    <div style="font-size:12px">Barefoot obuv</div>
+    <div style="font-size:12px">Monika Škarpichová | IČO: 24354635</div>
+    <div style="font-size:12px">Sídlo: Včelín 1164, 768 24 Hulín</div>
+    <div style="font-size:12px">Provozovna: Holešovská 752, 768 24 Hulín</div>
+    <div style="font-size:11px;margin-top:4px">Fyzická osoba zapsaná v živnostenském rejstříku vedeném MÚ Kroměříž.</div>
+  </div>
+  <div class="divider"></div>
+  <div class="center" style="font-size:14px">${vymena ? 'VÝMĚNA ZBOŽÍ' : 'VRÁCENÍ ZBOŽÍ'}</div>
+  <div class="row"><span>Vratka č.:</span><span>${escH(v.id)}</span></div>
+  <div style="margin-top:2px">Datum:</div>
+  <div class="row"><span>${datum.toLocaleDateString('cs-CZ')}</span><span>${datum.toLocaleTimeString('cs-CZ',{hour:'2-digit',minute:'2-digit'})}</span></div>
+  <div class="row"><span>${v.prodej_id ? 'Z účtenky:' : v.objednavka_id ? 'Z objednávky:' : 'Doklad:'}</span><span>${v.prodej_id ? '#'+escH(v.prodej_id) : v.objednavka_id ? '#'+escH(v.objednavka_id) : '—'}</span></div>
+  <div class="divider"></div>
+  <div><strong>Vrácené položky:</strong></div>
+  ${(v.polozky||[]).map(p=>`<div class="row"><span>${escH(p.nazev)}${p.velikost!=null?' vel.'+escH(p.velikost):''}</span><span>${escH(p.pocet)} ks</span></div>`).join('')}
+  <div class="divider"></div>
+  ${vymena ? `
+  <div class="row"><span>Hodnota vráceného zboží:</span><span>${kcFmt(v.hodnota_zbozi||0)}</span></div>
+  <div class="row"><span>Nové zboží – účtenka:</span><span>#${escH(v.vymena_prodej_id)}</span></div>
+  ${prodejVymeny ? `<div class="row"><span>Doplatek na účtence #${escH(v.vymena_prodej_id)}:</span><span>${kcFmt(prodejVymeny.celkem)}</span></div>` : ''}
+  ${Number(v.castka)>0 ? `<div class="row"><span>Navíc vráceno penězi (${escH(ZPUSOB_VRACENI[v.zpusob_vraceni]||'neuvedeno')}):</span><span>${kcFmt(v.castka)}</span></div>` : ''}
+  ` : `
+  ${Number(v.castka)>0 ? `<div class="row"><span>Vráceno penězi (${escH(ZPUSOB_VRACENI[v.zpusob_vraceni]||'neuvedeno')}):</span><span>${kcFmt(v.castka)}</span></div>` : ''}
+  ${vracenoKredit>0 ? `<div class="row"><span>Vráceno kreditem na poukaz:</span><span>${kcFmt(vracenoKredit)}</span></div>` : ''}
+  ${zbyvaVratit>0 ? `<div class="row"><span>Zbývá vrátit (dosud nevyřízeno):</span><span>${kcFmt(zbyvaVratit)}</span></div>` : ''}
+  ${Number(v.castka)===0 && vracenoKredit===0 ? '<div>Bez vrácení peněz.</div>' : ''}
+  <div class="row total"><span>Celkem vráceno:</span><span>${kcFmt(Number(v.castka||0)+vracenoKredit)}</span></div>
+  `}
+  ${v.duvod ? `<div style="margin-top:8px;font-size:12px">Důvod: ${escH(v.duvod)}</div>` : ''}
+  <div style="font-size:12px;margin-top:4px">Neplátce DPH</div>
+  <div class="footer">
+    <div class="divider"></div>
+    <div>Dětské krůčky</div>
+    <div>Tel.: 773 517 733</div>
+    <div>info@detskekrucky.cz</div>
+    <div>www.detskekrucky.cz</div>
+  </div>
+  <script>window.onload=()=>{window.print();}<\/script>
+  </body></html>`);
+  pw.document.close();
+}
+
 function otevritUpravitProdej(id) {
   const prodej = prodejnaData.find(p => p.id === id);
   if (!prodej) return;
@@ -7084,7 +7167,10 @@ async function loadVratky() {
       <td>${jak}</td>
       <td>${escH(v.duvod)||'—'}</td>
       <td>${v.vraceno_na_sklad ? '✅' : '—'}</td>
-      <td>${v.objednavka_id ? `<button class="btn btn-outline btn-sm" title="Vrátit kredit z poukazu / karty, kterým se objednávka platila u pultu" onclick="otevritKreditVratky(${Number(v.id)})">↩️ Kredit na poukaz</button>` : ''}</td>
+      <td>
+        <button class="btn btn-outline btn-sm no-print" title="Vytisknout doklad o vrácení (i opakovaně – nic to nemění)" onclick="tisknoutVratku(${Number(v.id)})">🖨️ Vytisknout vratku</button>
+        ${v.objednavka_id ? `<button class="btn btn-outline btn-sm no-print" title="Vrátit kredit z poukazu / karty, kterým se objednávka platila u pultu" onclick="otevritKreditVratky(${Number(v.id)})">↩️ Kredit na poukaz</button>` : ''}
+      </td>
     </tr>`;}).join('')}</tbody></table>`;
 
   vykreslitServisniNastroje();
