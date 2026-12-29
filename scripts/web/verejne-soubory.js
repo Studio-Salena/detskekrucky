@@ -62,7 +62,8 @@ const GENEROVANE_VZORY = [
   /^kategorie\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\/index\.html$/,
   /^produkt\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\/index\.html$/,
   /^katalog-verze\.json$/,
-  /^google-merchant\.xml$/ // feed pro Google Merchant Center (scripts/web/googleFeed.js)
+  /^google-merchant\.xml$/, // feed pro Google Merchant Center (scripts/web/googleFeed.js)
+  /^heureka\.xml$/ // feed pro Heureku (scripts/web/heurekaFeed.js)
 ];
 
 // Pojistka navíc: tyhle cesty nesmí být ve výsledném balíčku nikdy, ani omylem

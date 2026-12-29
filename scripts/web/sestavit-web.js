@@ -10,6 +10,9 @@
 //          s --katalog; přepíše ji v index.html pro vyhledávače (scripts/web/oteviraciDoba.js)
 // --vekove-skupiny <url|soubor>  věkové skupiny z adminu (GET /api/modely/nastaveni-katalogu) – s --katalog
 //          povinné: jen z nich se doloží age_group ve feedu Google Merchant Center (scripts/web/googleFeed.js)
+// --doprava <url|soubor>  skutečná doprava e-shopu (GET /api/doprava/) – jen spolu s --katalog;
+//          zdroj tagů <DELIVERY> ve feedu Heureka (scripts/web/heurekaFeed.js). Bez něj feed
+//          vznikne bez dopravy (varování, ne chyba sestavení).
 // --zdroj  odkud vzít veřejný obsah (výchozí tento repozitář). Pro NÁVRAT webu na starší
 //          obsah: workflow si starší commit stáhne do _obsah/ a sestaví ho s DNEŠNÍM seznamem
 //          povolených souborů a dnešními kontrolami - celý repozitář se nikdy nepublikuje.
@@ -30,6 +33,7 @@ const { execFileSync } = require('node:child_process');
 const { SOUBORY, OVEROVACI_VZORY, GENEROVANE_VZORY, ZAKAZANE_VZORY, ZAKAZANY_OBSAH, NE_ODKAZY } = require('./verejne-soubory');
 const katalog = require('./katalog');
 const googleFeed = require('./googleFeed');
+const heurekaFeed = require('./heurekaFeed');
 const oteviraciDoba = require('./oteviraciDoba');
 
 const KOREN = path.resolve(__dirname, '..', '..');
@@ -213,6 +217,12 @@ function zkontrolovat(vystup, { koren = KOREN, povolene = povoleneSoubory(koren)
     pocetOdkazu++;
     if (!odkaz || !existujeNaWebu(odkaz.cesta, mnozina)) zaznamenat(odkaz ? odkaz.cesta : m[1], 'google-merchant.xml (<g:link>)');
   }
+  // Feed pro Heureku: každý odkaz na produkt musí vést na vygenerovanou stránku
+  for (const m of (obsahy.get('heureka.xml') || '').matchAll(/<URL>\s*([^<\s]+)\s*<\/URL>/g)) {
+    const odkaz = prevestOdkaz(m[1].replace(/&amp;/g, '&'), 'heureka.xml');
+    pocetOdkazu++;
+    if (!odkaz || !existujeNaWebu(odkaz.cesta, mnozina)) zaznamenat(odkaz ? odkaz.cesta : m[1], 'heureka.xml (<URL>)');
+  }
   // Odkazy na web z e-mailů, faktur a backendu (lib/, routes/, index.js) - tyhle soubory se
   // nepublikují, ale musí na webu najít, na co odkazují (logo v e-mailu, VOP…)
   for (const zdroj of ['lib', 'routes', 'index.js']) {
@@ -250,7 +260,7 @@ function souhrn(vystup, soubory) {
 function parametry(argv, env = process.env) {
   const vysledek = {
     prepsat: false, zdroj: KOREN, vystup: path.join(KOREN, '_site'),
-    katalog: null, predchozi: null, oteviraci: null, vekoveSkupiny: null, minModelu: 50,
+    katalog: null, predchozi: null, oteviraci: null, vekoveSkupiny: null, doprava: null, minModelu: 50,
     // V GitHub Actions z prostředí: hodinový běh nasazuje jen při změně, ruční běh smí povolit velký pokles
     jenPriZmene: env.JEN_PRI_ZMENE === 'true',
     povolitPokles: env.POVOLIT_POKLES === 'true'
@@ -268,6 +278,7 @@ function parametry(argv, env = process.env) {
     else if (a === '--katalog') vysledek.katalog = hodnota(++i, '--katalog');
     else if (a === '--oteviraci') vysledek.oteviraci = hodnota(++i, '--oteviraci');
     else if (a === '--vekove-skupiny') vysledek.vekoveSkupiny = hodnota(++i, '--vekove-skupiny');
+    else if (a === '--doprava') vysledek.doprava = hodnota(++i, '--doprava');
     else if (a === '--predchozi') vysledek.predchozi = hodnota(++i, '--predchozi');
     else if (a === '--min-modelu') vysledek.minModelu = Number(hodnota(++i, '--min-modelu'));
     else if (a === '--jen-pri-zmene') vysledek.jenPriZmene = true;
@@ -336,11 +347,12 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
     // Katalog: načíst, zkontrolovat a teprve pak generovat. Chyba = nic se nenasadí.
     try {
       if (!p.vekoveSkupiny) throw new Error('Chybí --vekove-skupiny (GET /api/modely/nastaveni-katalogu) - bez nich nejde sestavit feed Google Merchant Center.');
-      const [data, predchozi, oteviraci, nastaveniKatalogu] = await Promise.all([
+      const [data, predchozi, oteviraci, nastaveniKatalogu, doprava] = await Promise.all([
         katalog.nacistExport(p.katalog, { log, ...nacitani }),
         katalog.nacistPredchozi(p.predchozi),
         p.oteviraci ? katalog.nacistExport(p.oteviraci, { log, ...nacitani, nazev: 'otevírací doba' }) : null,
-        katalog.nacistExport(p.vekoveSkupiny, { log, ...nacitani, nazev: 'věkové skupiny' })
+        katalog.nacistExport(p.vekoveSkupiny, { log, ...nacitani, nazev: 'věkové skupiny' }),
+        p.doprava ? katalog.nacistExport(p.doprava, { log, ...nacitani, nazev: 'doprava' }) : null
       ]);
       const kontrola = katalog.overitExport(data, predchozi, { minModelu: p.minModelu, povolitPokles: p.povolitPokles });
       for (const v of kontrola.varovani) log(`  ⚠ ${v}`);
@@ -355,6 +367,13 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
         fs.writeFileSync(path.join(vystup, googleFeed.SOUBOR), feed.xml);
         vysledek.pocty.feed_polozky = feed.pocty.polozky;
         vysledek.feed = feed.pocty;
+        // Feed pro Heureku ze stejného exportu; chyba = nic se nenasadí (zůstane minulý feed)
+        const heureka = heurekaFeed.sestavitFeed(data, predchozi, { povolitPokles: p.povolitPokles, doprava });
+        for (const v of heureka.varovani) log(`  ⚠ ${v}`);
+        if (heureka.chyby.length) throw new Error(`Feed Heureka: ${heureka.chyby.slice(0, 5).join(' ')}${heureka.chyby.length > 5 ? ` (a ${heureka.chyby.length - 5} dalších)` : ''}`);
+        fs.writeFileSync(path.join(vystup, heurekaFeed.SOUBOR), heureka.xml);
+        vysledek.pocty.heureka_polozky = heureka.pocty.polozky;
+        vysledek.heureka = heureka.pocty;
         const doba = p.oteviraci ? pouzitOteviraciDobu(vystup, oteviraci, predchozi, log) : null;
         const manifest = {
           verze_formatu: katalog.VERZE_FORMATU,
@@ -364,6 +383,7 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
           otisk: otiskWebu(vystup),
           pocty: vysledek.pocty,
           feed: vysledek.feed,
+          heureka: vysledek.heureka,
           ...(p.oteviraci ? { oteviraci_doba: doba } : {}),
           stranky: vysledek.stranky
         };
@@ -387,6 +407,8 @@ async function main(argv, { env = process.env, log = console.log, chyba = consol
     log(`  + vygenerováno: ${c.kategorie} kategorií, ${c.modely} produktů (${c.modely_v_nabidce} v nabídce, ${c.vyprodane} vyprodaných), ${c.presmerovani} přesměrování, katalog-verze.json${infoKatalogu.manifest.indexovat ? '' : ' – zkušební provoz: noindex, mimo sitemap'}`);
     const f = infoKatalogu.manifest.feed;
     log(`  + ${googleFeed.SOUBOR}: ${f.polozky} velikostí (${f.skladem} skladem, ${f.vyprodano} vyprodaných, ${f.s_gtin} s GTIN); vynecháno ${f.vynechano_dodavatel} u dodavatele, ${f.vynechano_bez_fotky} bez fotky, ${f.vynechano_bez_veku} bez jasného věku, ${f.vynechano_bez_pohlavi} bez pohlaví`);
+    const h = infoKatalogu.manifest.heureka;
+    log(`  + ${heurekaFeed.SOUBOR}: ${h.polozky} skladových velikostí (${h.s_ean} s EAN, ${h.delivery_bloky} způsobů dopravy); vynecháno ${h.vynechano_dodavatel_nebo_vyprodano} u dodavatele/vyprodáno, ${h.vynechano_bez_fotky} bez fotky`);
   }
   log(`Souborů: ${soubory.length}, statické ${(celkem / 1024 / 1024).toFixed(2)} MB, zkontrolovaných místních odkazů: ${pocetOdkazu}`);
   if (vse.length) {
