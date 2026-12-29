@@ -1,14 +1,20 @@
 # Stěhování webu a backendu na Forpsi VPS
 
-Stav 29. 12. 2026: **Krok 0 se na produkci ještě NEPROVEDL** – `api.detskekrucky.cz` v DNS u Forpsi
-zatím neexistuje (NXDOMAIN, ověřeno přímo na autoritativních serverech), živý e-shop/admin (`main`,
-GitHub Pages) pořád volají backend přímo přes `https://detskekrucky1.onrender.com/api`. Větev
-`vps-prep` už má kód přepnutý na `api.detskekrucky.cz` a VPS02 připravený, ale nic z toho není na
-`main` ani nasazené – nejdřív musí doopravdy proběhnout Krok 0, pak teprve zbytek. Hesla ani klíče
-sem nepatří.
+Stav 29. 12. 2026: **Stěhování DOKONČENO** (Krok 0–6 provedeny najednou, bez mezikroku s Render
+custom domain). Produkce běží na VPS02 (`web-srv-02`, `80.211.83.156`): systemd `detskekrucky`,
+nginx s HTTPS (Let's Encrypt, automatická obnova přes webroot ověřena `--dry-run`), vlastní
+PostgreSQL `dk_app` (ověřená obnova ze zálohy pořízené po zastavení Renderu – všech 57 tabulek
+a finanční součty sedí přesně se zdrojem, žádný zápis mezi zmrazením a zálohou). DNS u Forpsi:
+`detskekrucky.cz` / `www` / `api` → VPS02. **Render zastavený, úmyslně ponechaný** jako záloha pro
+rychlý návrat (viz Návrat níže) – nemazat bez pokynu. GitHub Pages osiřelé (`static.yml` dál běží,
+čte z vypnutého Renderu, nasazuje na doménu, kam DNS už nemíří – neškodné, ke zrušení v Kroku 7).
+Hodinová aktualizace webu/feedu zatím přes vlastní cron na VPS02
+(`/usr/local/lib/detskekrucky/aktualizovat-web-vps02.sh`), dokud `vps-web.yml`/`vps-backend.yml`
+nejsou na `main`. EET/Fio zůstávají VYPNUTÉ i po stěhování. Hesla ani klíče sem nepatří.
 
-Dnes: web = GitHub Pages, backend = Render, databáze = PostgreSQL v Dockeru na sdíleném
-serveru `web-srv-01` (tam běží i Rezzum a Studio Salena).
+Dřív: web = GitHub Pages, backend = Render, databáze = PostgreSQL v Dockeru na sdíleném
+serveru `web-srv-01` (tam běží i Rezzum a Studio Salena) – zůstává zapnutá, jen pro čtení
+(`default_transaction_read_only=true`), jako zdroj pro případný návrat.
 **Cíl: vlastní SAMOSTATNÝ VPS jen pro Dětské krůčky** – web, backend, PostgreSQL i
 zálohování na jednom novém stroji, nezávisle na `web-srv-01`. **REZZUM se nikde neupravuje
 ani nepřesouvá** – zůstává na `web-srv-01` beze změny.
