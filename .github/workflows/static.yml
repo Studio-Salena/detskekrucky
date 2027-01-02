@@ -20,18 +20,12 @@
 # znovu běh z doby před omezením (commit cd5e75e) - ten by publikoval celý repozitář.
 name: Deploy static content to Pages
 
+# DEAKTIVOVÁNO 2. 1. 2027 (stabilizace po stěhování na VPS02): GitHub Pages
+# (studio-salena.github.io) už neobsluhuje produkci, DNS míří na VPS02
+# (vps-web.yml + lokální cron/Actions). Workflow zůstává jen pro ruční
+# nouzový návrat (Actions → Run workflow), automatické push/schedule spouštění
+# je vypnuté, aby neběžel zbytečně proti zastavenému Renderu.
 on:
-  # Runs on pushes targeting the default branch
-  push:
-    branches: ["main"]
-
-  # Každou hodinu (17. minuta): ceny, dostupnost a kategorie z adminu se do hodiny promítnou do stránek.
-  # Plán spouští GitHub jménem účtu, který naposledy změnil řádek cron. HYPOTÉZA (neověřená): plán
-  # z commitu bez autora přiřazeného k účtu nevzniká - 24. 11. 2026 nevznikl ani jeden běh schedule.
-  # Proto je tato změna cronu z commitu účtu Studio-Salena; ověří ji až skutečný běh schedule.
-  schedule:
-    - cron: '17 * * * *'
-
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
     inputs:
