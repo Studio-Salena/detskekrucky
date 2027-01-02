@@ -54,7 +54,7 @@ jobs:
         if: env.VPS_HOST != ''
         env:
           POVOLIT_POKLES: ${{ github.event_name == 'workflow_dispatch' && inputs.povolit_velky_pokles }}
-        run: node scripts/web/sestavit-web.js _site --zdroj . --katalog https://api.detskekrucky.cz/api/katalog/export --oteviraci https://api.detskekrucky.cz/api/nastaveni/oteviraci-doba --vekove-skupiny https://api.detskekrucky.cz/api/modely/nastaveni-katalogu --predchozi https://www.detskekrucky.cz/katalog-verze.json
+        run: node scripts/web/sestavit-web.js _site --zdroj . --katalog https://api.detskekrucky.cz/api/katalog/export --oteviraci https://api.detskekrucky.cz/api/nastaveni/oteviraci-doba --vekove-skupiny https://api.detskekrucky.cz/api/modely/nastaveni-katalogu --doprava https://api.detskekrucky.cz/api/doprava/ --predchozi https://www.detskekrucky.cz/katalog-verze.json
       - name: Deploy to VPS
         if: env.VPS_HOST != ''
         env:
