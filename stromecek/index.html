@@ -326,7 +326,7 @@ img { max-width: 100%; }
     msg.innerHTML = 'Aktuální otevírací dobu najdete <a href="https://www.detskekrucky.cz/#kontakt">na našem webu</a>.';
   }
 
-  fetch('https://detskekrucky1.onrender.com/api/nastaveni/oteviraci-doba')
+  fetch('https://api.detskekrucky.cz/api/nastaveni/oteviraci-doba')
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (data) {
       if (!data || !DNY.some(function (d) { return data[d[0]]; })) return chyba();
@@ -350,7 +350,7 @@ img { max-width: 100%; }
 // Podmínky akce ze serveru – po prodloužení v adminu (E-shop → Slevové akce)
 // se tu samy opraví datum konce a počet slev. Bez spojení zůstane text výše.
 (function () {
-  fetch('https://detskekrucky1.onrender.com/api/promo/info/KRUCKY2026')
+  fetch('https://api.detskekrucky.cz/api/promo/info/KRUCKY2026')
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (a) {
       var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(a && a.do_den || '');

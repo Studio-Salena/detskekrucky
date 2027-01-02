@@ -251,7 +251,7 @@ test('živé dočtení: skript na stránce volá veřejný endpoint modelu a př
   const { vystup } = vygenerovat(exportZ());
   try {
     const html = precist(vystup, 'produkt/froddo-autumn/index.html');
-    assert.match(html, /"https:\/\/detskekrucky1\.onrender\.com\/api\/katalog\/model\/" \+ "froddo-autumn"/);
+    assert.match(html, /"https:\/\/api\.detskekrucky\.cz\/api\/katalog\/model\/" \+ "froddo-autumn"/);
     assert.match(html, /r\.status === 404/);
     assert.match(html, /nakup\.hidden = true/);
   } finally { uklid(vystup); }
@@ -372,9 +372,9 @@ test('neúspěšná kontrola (prázdný export, velký pokles, nebezpečná adre
 test('workflow: hodinový plán, nasazení jen při změně, katalog z veřejného API bez tajných údajů', () => {
   const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'static.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(wf, /schedule:\n\s+- cron: '17 \* \* \* \*'/);
-  assert.match(wf, /--katalog https:\/\/detskekrucky1\.onrender\.com\/api\/katalog\/export/);
+  assert.match(wf, /--katalog https:\/\/api\.detskekrucky\.cz\/api\/katalog\/export/);
   assert.match(wf, /--predchozi https:\/\/www\.detskekrucky\.cz\/katalog-verze\.json/);
-  assert.match(wf, /--vekove-skupiny https:\/\/detskekrucky1\.onrender\.com\/api\/modely\/nastaveni-katalogu/);
+  assert.match(wf, /--vekove-skupiny https:\/\/api\.detskekrucky\.cz\/api\/modely\/nastaveni-katalogu/);
   assert.match(wf, /JEN_PRI_ZMENE: \$\{\{ github\.event_name == 'schedule' \}\}/);
   for (const krok of ['Setup Pages', 'Upload artifact', 'Deploy to GitHub Pages']) {
     assert.match(wf, new RegExp(`- name: ${krok}\\n\\s+if: steps\\.sestaveni\\.outputs\\.nasadit == 'true'`), krok);

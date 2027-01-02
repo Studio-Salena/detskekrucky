@@ -1,0 +1,38 @@
+# Příklad /etc/detskekrucky/env pro ZKUŠEBNÍ backend na VPS (krok 5, proti dk_zkouska).
+# Žádné skutečné heslo/klíč sem nepatří - jen vzor, co má/nemá být nastavené.
+# Skutečné hodnoty zadává majitelka přímo na serveru (nikdy přes chat/repo).
+
+HOST=127.0.0.1
+PORT=3000
+NODE_ENV=production
+
+# Nová lokální DB na VPS, jen zkušební kopie (krok 2.5, Kolo A) - NIKDY dk_app
+DATABASE_URL=postgresql://detskekrucky@127.0.0.1/dk_zkouska
+
+# --- EET: VYPNUTO (prázdné = žádné události, nic se neeviduje ani neodesílá) ---
+EET_PROSTREDI=
+EET_PRODUKCE_POVOLENA=
+EET_PRODUKCE_OD=
+EET_DOHLED_EMAIL=
+# Certifikát může zůstat nastavený (stejně jako na Renderu) - bez EET_PROSTREDI se nepoužije.
+EET_CERT_PEM=/etc/detskekrucky/eet/eet-cert.pem
+EET_KLIC_PEM=/etc/detskekrucky/eet/eet-klic.pem
+
+# --- Fio banka: VYPNUTO (chybí/false = čtecí konektor se nespouští) ---
+FIO_SYNC_ZAPNUTO=false
+
+# --- E-maily: VYPNUTO (chybí klíč = Resend odmítne odeslat, jen se zaloguje chyba) ---
+RESEND_API_KEY=
+
+# --- Dopravci: nechat prázdné, pokud se nemá zkoušet skutečné podání/štítek ---
+ZASILKOVNA_API_KLIC=
+ZASILKOVNA_API_HESLO=
+GLS_KLIENT_ID=
+GLS_KLIENT_TAJEMSTVI=
+PPL_KLIENT_ID=
+PPL_KLIENT_TAJEMSTVI=
+
+ADMIN_HESLO=zkouska-docasne-heslo
+
+# Poznámka: uvolnitPropadleRezervace (index.js) běží vždy po 15 min bez ohledu na výše
+# uvedené - je to jen úklid v DB, se zkušební izolovanou dk_zkouska nevadí.

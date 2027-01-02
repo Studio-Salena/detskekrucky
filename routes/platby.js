@@ -68,8 +68,8 @@ router.post('/vytvorit', async (req, res) => {
       line_items,
       mode: 'payment',
       customer_email: o.email,
-      success_url: 'https://detskekrucky1.onrender.com/platba-uspesna?session_id={CHECKOUT_SESSION_ID}',
-      cancel_url: 'https://detskekrucky1.onrender.com/platba-zrusena',
+      success_url: 'https://api.detskekrucky.cz/platba-uspesna?session_id={CHECKOUT_SESSION_ID}',
+      cancel_url: 'https://api.detskekrucky.cz/platba-zrusena',
       metadata: { objednavka_id: objednavka_id.toString() }
     });
 

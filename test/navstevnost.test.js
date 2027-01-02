@@ -127,7 +127,7 @@ test('navstevnost.js: pošle stránku, odkaz a kampaň; prohlížeč majitelky n
   }
   let { odeslano, sandbox } = spustit({ hledani: '?fbclid=abc', odkaz: 'https://l.facebook.com/' });
   assert.equal(odeslano.length, 1);
-  assert.equal(odeslano[0].url, 'https://detskekrucky1.onrender.com/api/navstevnost');
+  assert.equal(odeslano[0].url, 'https://api.detskekrucky.cz/api/navstevnost');
   assert.equal(odeslano[0].o.headers['Content-Type'], 'text/plain');
   assert.equal(odeslano[0].o.credentials, 'omit');
   assert.deepEqual(odeslano[0].data, { stranka: '/eshop.html', odkaz: 'https://l.facebook.com/', kampan: 'facebook' });

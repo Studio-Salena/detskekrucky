@@ -47,7 +47,7 @@ async function main() {
   }
   app.use('/api', (req, res) => res.status(404).json([]));
   // admin.html s API na tento server (soubor v repozitáři se nemění)
-  const sApi = html => html.replace("const API = 'https://detskekrucky1.onrender.com/api';", "const API = '/api';");
+  const sApi = html => html.replace("const API = 'https://api.detskekrucky.cz/api';", "const API = '/api';");
   app.get('/admin.html', (req, res) => res.type('html').send(sApi(fs.readFileSync(path.join(KOREN, 'admin.html'), 'utf8'))));
   app.get('/admin-stary.html', (req, res) => res.type('html').send(sApi(fs.readFileSync(process.env.STARY_ADMIN, 'utf8'))));
   app.use(express.static(KOREN));
